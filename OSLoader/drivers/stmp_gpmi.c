@@ -1283,7 +1283,7 @@ void portMTD_DMA_ISR()
 #ifdef PR_NAND_WR_TIMING_STATUS
         INFO("pwr=%ld\n", HW_DIGCTL_MICROSECONDS_RD() - pgwdt);
 #endif
-        if(BF_RDn(APBH_CHn_CURCMDAR, NAND_DMA_Channel, CMD_ADDR) == (uint32_t)&chains_read[8]){
+        if(BF_RDn(APBH_CHn_CURCMDAR, NAND_DMA_Channel, CMD_ADDR) == (uint32_t)&chains_write[10]){
             INFO("GPMI_OPA_WRITE psense compare ERROR\n");
             MTD_upOpaFin(1);
         }else{
@@ -1291,7 +1291,7 @@ void portMTD_DMA_ISR()
         }
         break;
     case GPMI_OPA_ERASE:
-        if(BF_RDn(APBH_CHn_CURCMDAR, NAND_DMA_Channel, CMD_ADDR) == (uint32_t)&chains_read[8]){
+        if(BF_RDn(APBH_CHn_CURCMDAR, NAND_DMA_Channel, CMD_ADDR) == (uint32_t)&chains_erase[8]){
             INFO("GPMI_OPA_ERASE psense compare ERROR\n");
             MTD_upOpaFin(1);
         }else{
@@ -1308,7 +1308,7 @@ void portMTD_DMA_ISR()
             return;
         }
         if(GPMI_CopyState == 1){
-            if(BF_RDn(APBH_CHn_CURCMDAR, NAND_DMA_Channel, CMD_ADDR) == (uint32_t)&chains_read[8]){
+            if(BF_RDn(APBH_CHn_CURCMDAR, NAND_DMA_Channel, CMD_ADDR) == (uint32_t)&chains_write[10]){
                 INFO("GPMI_OPA_COPY_WRITE psense compare ERROR\n");
                 MTD_upOpaFin(0x0E0E0E0E);
             }else{
