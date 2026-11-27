@@ -155,7 +155,7 @@ uint8_t calc_chksum(uint8_t *buf, uint32_t size) {
 */
 QueueHandle_t PageFaultQueue;
 
-void VM_Unconscious(TaskHandle_t task, char *res, uint32_t address);
+void VM_Unconscious(TaskHandle_t task, const char *res, uint32_t address);
 
 static void taskAccessFaultAddr(pageFaultInfo_t *info, char *res) {
     // VM_ERR("Fault Task:%s\n", pcTaskGetTaskName(info->FaultTask));

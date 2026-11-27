@@ -317,7 +317,7 @@ void VMResume() {
     }
 }
 
-void VM_Unconscious(TaskHandle_t task, char *res, uint32_t address) {
+void VM_Unconscious(TaskHandle_t task, const char *res, uint32_t address) {
     char buf[32];
 
     // if ((task == pSysTask) && g_sysfault_auto_reboot)
@@ -336,7 +336,20 @@ void VM_Unconscious(TaskHandle_t task, char *res, uint32_t address) {
         DisplayFillBox(8, 24, 248, 120, 208);
 
         if (res != NULL) {
-            DisplayPutStr(240 - 8 * strlen(res), 5, strcat(res, " "), 208, 0, 16);
+            /* OP-004: never write into the caller's (literal) string; compose in a local buffer. */
+            char msg[24];
+            size_t n = strlen(res);
+            if (n > sizeof(msg) - 2) {
+                n = sizeof(msg) - 2;
+            }
+            memcpy(msg, res, n);
+            msg[n] = ' ';
+            msg[n + 1] = 0;
+            int32_t x = 240 - 8 * (int32_t)(n + 1);
+            if (x < 0) {
+                x = 0;
+            }
+            DisplayPutStr((uint32_t)x, 5, msg, 208, 0, 16);
         }
 
         DisplayPutStr(24, 16 * 2 - 8, "[ON+F5] > Maintenance Menu", 96, 208, 16);

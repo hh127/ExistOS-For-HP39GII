@@ -235,7 +235,7 @@ void volatile arm_vector_irq() {
     portRESTORE_CONTEXT();
 }
 
-void VM_Unconscious(TaskHandle_t task, char *res, uint32_t address);
+void VM_Unconscious(TaskHandle_t task, const char *res, uint32_t address);
 
 void volatile arm_vector_und() __attribute__((naked));
 void volatile arm_vector_und() {
