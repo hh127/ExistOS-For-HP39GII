@@ -65,6 +65,8 @@ uint32_t HCLK_Freq;
 
 extern uint32_t g_page_vram_fault_cnt;
 extern uint32_t g_page_vrom_fault_cnt;
+extern volatile uint32_t g_llapi_drop_cnt;
+extern volatile uint32_t g_llapi_queue_max;
 
 uint32_t g_core_temp, g_batt_volt;
 uint32_t g_core_cur_freq_mhz = 1;
@@ -104,6 +106,8 @@ void printTaskList() {
     printf("Flash ECC Count:%lu\n", g_mtd_ecc_cnt);
     printf("Flash ECC FATAL:%lu\n", g_mtd_ecc_fatal_cnt);
     printf("Flash IO_Timeouts:%lu\n", g_mtd_timeout_cnt);
+    printf("SWI Queue MaxDepth:%lu\n", g_llapi_queue_max);
+    printf("SWI Queue Drops:%lu\n", g_llapi_drop_cnt);
     printf("Batt Charge:%d\n", HW_POWER_STS.B.CHRGSTS);
     printf("PWD_BATTCHRG:%d\n", HW_POWER_CHARGE.B.PWD_BATTCHRG);
     printf("RTC:%ld\n", rtc_get_seconds());

@@ -23,6 +23,7 @@
 
 extern volatile void *pxCurrentTCB;
 extern volatile uint32_t ulCriticalNesting;
+extern volatile uint32_t g_llapi_drop_cnt; /* OP-005a: slow-SWI queue drops */
 uint32_t
     __attribute__((naked))
     _get_sp() {
@@ -204,7 +205,11 @@ void volatile arm_do_swi(uint32_t SWINum, uint32_t *pRegFram) {
         currentCall.para3 = pRegFram[3 + 2];
         currentCall.sp = pRegFram[13 + 2];
         currentCall.pRet = &pRegFram[0 + 2];
-        xQueueSendFromISR(LLAPI_Queue, &currentCall, &SwitchContext);
+        if (xQueueSendFromISR(LLAPI_Queue, &currentCall, &SwitchContext) != pdTRUE) {
+            /* OP-005a: queue full -> call is lost; record it and report failure to the guest. */
+            g_llapi_drop_cnt++;
+            *currentCall.pRet = (uint32_t)-1;
+        }
     default:
         vTaskSwitchContext();
         break;

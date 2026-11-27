@@ -285,12 +285,21 @@ static uint32_t data_page_buffer[2048 / sizeof(uint32_t)];
 
 bool g_llapi_fin = true;
 
+/* OP-005a: slow-SWI queue observability (ISR only increments drops; task samples depth). */
+volatile uint32_t g_llapi_drop_cnt = 0;
+volatile uint32_t g_llapi_queue_max = 0;
+
 
 void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
     LLAPI_CallInfo_t currentCall;
     for (;;) {
         while (xQueueReceive(LLAPI_Queue, &currentCall, portMAX_DELAY) == pdTRUE) {
             g_llapi_fin = false;
+            /* OP-005a: sample remaining queue depth at dequeue time. */
+            UBaseType_t queue_used = uxQueueMessagesWaiting(LLAPI_Queue);
+            if (queue_used > g_llapi_queue_max) {
+                g_llapi_queue_max = queue_used;
+            }
             vTaskSuspend(currentCall.task);
             switch (currentCall.SWINum) {
             case LL_SWI_SET_IRQ_STACK:
