@@ -142,6 +142,9 @@
 #define MSC_CONF_OSLOADER_EDB   0
 #define MSC_CONF_SYS_DATA       1
 
+// MSC CDC 二进制数据缓冲（EDB cluster3: lba 104..167 × 512 B = 32 KB），start.c 的 binBuf 容量
+#define CDC_BINMODE_BUFSIZE     32768
+
 #define VM_STATUS_SUSPEND           1
 #define VM_STATUS_RUNNING           2
 #define VM_STATUS_UNCONSCIOUS       3

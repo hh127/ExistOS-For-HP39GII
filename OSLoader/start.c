@@ -383,11 +383,10 @@ unsigned char blockChksum(char *block, unsigned int blockSize) {
     return sum;
 }
 
-#define CDC_BINMODE_BUFSIZE 32768
 bool transBinMode = false;
 char *binBuf = NULL;
 uint32_t cdcBlockCnt;
-void MscSetCmd(char *cmd);
+void MscSetCmd(const char *cmd);
 void mkSTMPNandStructure(uint32_t OLStartBlock, uint32_t OLPages);
 void parseCDCCommand(char *cmd) {
     if (strcmp(cmd, "PING") == 0) {
