@@ -50,6 +50,7 @@ extern uint32_t g_mtd_read_cnt;
 extern uint32_t g_mtd_erase_cnt;
 extern uint32_t g_mtd_ecc_cnt;
 extern uint32_t g_mtd_ecc_fatal_cnt;
+extern uint32_t g_mtd_timeout_cnt;       /* OP-002 M3 */
 
 uint32_t CurMount = 0;
 uint32_t g_FTL_status = 10;
@@ -102,6 +103,7 @@ void printTaskList() {
     printf("Flash IO_Erases:%lu\n", g_mtd_erase_cnt);
     printf("Flash ECC Count:%lu\n", g_mtd_ecc_cnt);
     printf("Flash ECC FATAL:%lu\n", g_mtd_ecc_fatal_cnt);
+    printf("Flash IO_Timeouts:%lu\n", g_mtd_timeout_cnt);
     printf("Batt Charge:%d\n", HW_POWER_STS.B.CHRGSTS);
     printf("PWD_BATTCHRG:%d\n", HW_POWER_CHARGE.B.PWD_BATTCHRG);
     printf("RTC:%ld\n", rtc_get_seconds());
