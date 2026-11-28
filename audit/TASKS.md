@@ -7,14 +7,15 @@
 
 ## 当前状态
 
-- **当前分支 / Commit**：`opt/op-008-uicore-bounds` / `2f26be0`（OP-008 实施分支，自 `build-125-opt` `5d48736`；`build-125-opt` 仍停在 `5d48736`，可快进；`tag build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动）
-- **当前所处阶段**：**阶段 5 —— OP-006/006b 已完成；OP-008 已实施（2 commit、门禁全过），待阶段 4→5 门验收/合并**（2026-11-28）。选项①「整理 PR 物料」已完成：PR 正文 `audit/07-pr-build-125-opt.md`，离线物料在 `D:\github\HP39GLL\out\pr\`
+- **当前分支 / Commit**：`build-125-opt` / `a7c71af`（集成分支，已包含阶段 4 的 5 个 OP + OP-006/006b + OP-008 + EMU-01/02/03 + PR 物料；`tag build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动）
+- **当前所处阶段**：**阶段 5 —— OP-006/006b 已完成；OP-008 已实施并合并进 `build-125-opt`，待阶段 4→5 门验收**（2026-11-29）。PR 正文 `audit/07-pr-build-125-opt.md`、离线物料在 `D:\github\HP39GLL\out\pr\`（**22 commits 后需重生成**）
 - **合并记录（2026-11-28 步骤①）**：`build-125-opt` 由 `4eccca0` 快进至 `77d66a3`（后追加 `ff9408e`/`ef16a92`/`e66ab9a`/`8884ab5`/`03bde63`）；6 个 `opt/op-*` 中 **5 个审计分支**（op-001 / op-002-003 / op-004 / op-005a / op-006）均已是祖先并包含；**`opt/from-build125`（tip `03be4ba`，早期 devkit/perf-boot 实验，含 `devkit/setup-*.ps1` 等 43 文件差异）与本审计无关，未并入**（其 `devkit/` 脚本仅作 EMU-03 只读参考，存于 `out/emu03/ref/`）
+- **OP-008 合并（2026-11-29）**：`opt/op-008-uicore-bounds` 以 `--ff-only` 并入 `build-125-opt`（`5d48736..e43ac52`，4 commits：design `5d48736`、`b82ba80`、`5eb5ecc`、docs `e43ac52`）；合入后 `build-125-opt` 为 22 commits ahead（加本记录 commit 共 23），源码 diff 10 files **+345/−102**（`System/` 由 0 → +150/−32）
 - **最终门禁（2026-11-28，HEAD `03bde63`，删 `build/` 后 clean build）**：**0 error / 9 warning（=基线）**、12 s；`ExistOS.sys` 5,274,932 B（不变）、`rom.bin` 93,760 B、`OSLoader.sb` 93,984 B；EMU-02 `-Tag pr-validate-final` **PASS**（102 行、Booting 2 / SysBooting 1 / STATUS 1 / VMEnable 1、panic·timeout·psense·noSystem·interrupted 全 0、`git_dirty=false`）
 - **PR 范围**：17 commits（源码 8 files **+195/−70**，`System/` 零改动；总 diff 31 files +5376/−71）；离线物料 `out/pr/{patches×17, build-125-opt.bundle, evidence×4, PR.md}`；**建议 `--no-ff` 合并、不要 squash**（逐点可 revert）
 - **OP-008 门禁（2026-11-28，`opt/op-008-uicore-bounds`）**：commit `b82ba80`（`UICore.h` +32/−9，S1–S4）+ `5eb5ecc`（`UICore.cpp` +118/−23，S5–S8）；clean build **0 error / 9 warning（=基线）**，`ExistOS.sys` 5,274,932→**5,275,772 B（+840）**、rom/sb 不变、SRAM 余 40,098 B；**EMU-02 PASS**（`op008-verify` 100 行 / `op008-final` 94 行，panic·timeout·psense 全 0）；**EMU-03 稳定态 golden match 0.0011（136/124785，<0.5%）**=视觉零回归；**文件管理器路径实测跑通**（F2→F5：`1 item(s)…exitos_config.json`，无 panic）；详见 `audit/03-design-OP-008.md` §12
 - **EMU-03（2026-11-28 修订）**：**V3 稳定态 golden 门禁可用**（键盘对照 match ratio 0.0011）；**V1 点击结论回退 —— 本 build 不响应 QMP 点击**（400/800 ms hold 仍停在未格式化提示屏；此前“0 差异”系 golden 早采的假通过）；交互验证改用键盘（F2 格式化、F5 文件管理器均成功）；golden 集 `desktop2`（200/230/260 s，crop `22,190,553,425`），证据 `out/emu03/runs/{emu03-g-old,emu03-k-cmp,emu03-c-cmp,emu03-click2,emu03-filemgr2}`；详见 `audit/06-emu03-graphics-keys.md` §4.3/§4.4
-- **下一步动作**：OP-008 待门验收 → 合并 `opt/op-008-uicore-bounds` 到 `build-125-opt`（含本文件与设计 §12 的 document commit）；之后候选：OP-007（需先回收 SRAM）、OP-009（显示帧缓冲，EMU-03 已有稳定态视觉门禁）、OP-002·OP-003 真机注入
+- **下一步动作**：OP-008 待阶段 4→5 门验收（合并不改功能；需要时按 22 commits 重生成 `out/pr/` 物料）；之后候选：OP-007（需先回收 SRAM）、OP-009（EMU-03 稳定态视觉门禁已就绪）、OP-002·OP-003 真机注入
 - **阶段 1 进度**：**T1 139/139（100%）、T2 356/356（100%）**；六批模块报告全部完成（`osloader-core.md`/`osloader-drivers.md`/`system-kernel.md`/`system-graphics.md`/`system-fs-apps.md`/`build-and-emu.md`）
 
 ---
