@@ -70,6 +70,7 @@ extern uint32_t g_pagefault_panic_cnt;
 extern volatile uint32_t g_pagefault_drop_cnt;
 extern volatile uint32_t g_llapi_drop_cnt;
 extern volatile uint32_t g_llapi_queue_max;
+extern uint32_t g_mtd_timeout_cnt;
 
 uint32_t g_core_temp, g_batt_volt;
 uint32_t g_core_cur_freq_mhz = 1;
@@ -929,6 +930,8 @@ void vBatteryMon(void *__n) {
             // printf("VBG: %d mV\n", (int)(portLRADCConvCh(2, 5) * 0.45));
             printf("Core Temp: %d ℃\n", coreTemp);
             printf("Power Speed:%lu\n", portGetPWRSpeed());
+            printf("PF Stats: E:%lu P:%lu D:%lu\n", g_pagefault_enter_cnt, g_pagefault_panic_cnt, g_pagefault_drop_cnt);
+            printf("Queue Stats: SWI MaxDepth:%lu Drops:%lu IO_Timeouts:%lu\n", g_llapi_queue_max, g_llapi_drop_cnt, g_mtd_timeout_cnt);
         }
         t++;
 
