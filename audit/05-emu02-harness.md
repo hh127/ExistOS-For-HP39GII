@@ -71,6 +71,7 @@ powershell ... -SkipBuild -Seconds 120 `
 4. `ExistOS.sys` 的 SHA256 在两次构建间不同（尺寸恒为 5,274,932 B），疑为构建时间戳/签名随机量，**待验证**；因此 `sys_sha256` 只作该次运行的身份记录，不作构建可复现指纹。
 5. 90 s 可稳定到 `SYSTEM STATUS` ≥1；若需要更完整的 guest 任务统计（IDLE/UICore 行、ZRAM 水位等），使用 `-Seconds 120`。
 6. `result.json` 中 `run.exit_code` 为 `null` 表示进程被脚本主动 kill（预期行为，非失败）。
+7. **（2026-11-28 实测）带 build 模式在 Windows PowerShell 5.1 下会假失败**：`emu02.ps1` 用 `& $cmake --build ... *>> $buildLog | Out-Null`，全局 `$ErrorActionPreference='Stop'` 会把 gcc 写到 stderr 的首行（如 `In file included from .../khicas/poly.h:27,`）转成 `NativeCommandError` 并 `throw`，脚本报 `build.ok=false`、exit=1，**但构建产物其实已经生成**。当前绕行：先手工 clean build，再 `-SkipBuild`。修复方向（待做）：build 段改用 `Start-Process -Wait -RedirectStandardError/-RedirectStandardOutput`，或局部 `$ErrorActionPreference='Continue'`，成败以产物存在性 + 日志中 `error:` 计数判定。
 
 ## 8. 回滚
 

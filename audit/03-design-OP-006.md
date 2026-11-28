@@ -325,3 +325,53 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\github\HP39GLL\out\emu02\
 | 计数观测输出 | `OSLoader/start.c` | `OS Loader Info` 段 3 行 + extern |
 
 不涉及：`System/`、`Script/`、`CMakeLists.txt`、模拟器（EMU-02 脚本在仓库外，不提交）；不新增/删除文件。
+
+---
+
+## 11. 实施记录（阶段 4，2026-11-28）
+
+**Commit**：`84c93da` `vm: unify page-fault exit handling and make IRQ stalls observable (OP-006)`
+**改动量**：4 files **+53/−19**（`vmMgr.c` 32/13、`vectors.c` 14/5、`start.c` 6/0、`llapi.c` 1/1）；`git ls-files --eol` 全 `i/lf w/crlf`，无整文件行级 diff。
+
+### 11.1 缺陷 → 补丁映射
+
+| 编号 | 缺陷 | 补丁（当前源码位置） |
+| :--- | :--- | :--- |
+| S1 | `g_vm_in_pagefault` 非 `volatile`，ISR 置位/任务清零跨上下文无同步 | `llapi.c:41` `volatile bool`；`vectors.c:53`、`vmMgr.c:141` extern 同步 |
+| S2 | E1（DFLPT 段重载成功，唯一"resume 且不清零"的非 panic 出口）残留标志 | E1 分支末尾补 `pagefault_end()` |
+| S3 | E2/E3/E5 各自手写 panic、无统一收口 | 统一改 `pagefault_fail()`（内部 `g_pagefault_panic_cnt++` → `taskAccessFaultAddr()` → 清标志） |
+| S4 | E4/E6/E7 仅 printf 后**永久挂起**且无标志清除 | 改 `pagefault_fail("Unknown Map Part." / "VRAM Cache Miss." / "Unknown Task Fault Reason.")` |
+| S5 | ISR 队满静默丢，标志永久为真 | `vectors.c` DAB/PAB 两处检查 `xQueueSendFromISR() != pdTRUE` → `g_pagefault_drop_cnt++` + 清标志 |
+| S6 | 5 处手写 `g_vm_in_pagefault = false` 分散 | 全部替换为 `pagefault_end()` |
+| S7 | 无任何运行时可见性 | `g_pagefault_enter_cnt/panic_cnt/drop_cnt/stuck_cnt` + `start.c` `OS Loader Info` 段 3 行（`Entries/Panics/Drops`） |
+
+### 11.2 构建门禁（clean build，手工 recipe）
+
+- `cfg=0 build=0`，**0 error / 9 warning**（与基线同 9 条 KhiCAS `-Wregister`，零新增），11 s。
+- `rom.bin` 93,336 → **93,580 B（+244）**；`OSLoader.sb` 93,568 → 93,808 B；`System/ExistOS.sys` 5,274,932 B 不变。
+- `rom.elf`：text 91,198 → **91,440**、data 2,104、bss 390,888 → **390,644（−244）**、dec 484,190 → **484,188**（SRAM 余 **40,100 B**）。
+
+### 11.3 A/B（EMU-02，同 fixture、同 120 s 窗口）
+
+| 组 | loader / system | 串口行 | Booting | SysBooting | STATUS | VM Enable | panic / timeout / psense |
+| :--- | :--- | --: | --: | --: | --: | --: | :--- |
+| A 新构建 `84c93da` | rom 93,580 / sys 5,274,932 | 95 | 2 | 1 | 1 | 1 | 0 / 0 / 0 |
+| B 基线 `3201337`（临时 worktree） | rom 93,320 / sys 5,274,908 | 93 | 2 | 1 | 1 | 1 | 0 / 0 / 0 |
+
+两臂尾部停在同一条 guest 打印（`Core Temp` 块），**95 vs 93 行判定为无回归**（早先"95 行疑似停摆"经此 A/B 排除）。证据：`out/emu02/runs/op006-ab/`（`serial.log` / `serial-baseline.log` / `result.json`）、`out/emu02/runs/op006-final/serial.log`。
+
+**观测限制（待验证）**：`printTaskList()` 由 `vTask1` 每 ~30 s 调用一次（`start.c:133-145`：`check_frequency()` 内含 1 s `vTaskDelay`，30 次后打印），在 guest 满载的 EMU-02 窗口内该任务未被调度到，240 s 运行（103 行）仍无 `OS Loader Info` 块 ⇒ **新增计数器在正常路径上未被采样**。
+
+### 11.4 TEMP 机制注入（已还原，`TEMP` 残留 0）
+
+- 注入：`llapi.c` `LLIRQ_task()` 取队列后无条件 `g_vm_in_pagefault = true;`（模拟任一出口残留）。
+- 结果（100 s）：串口 **205 行**，guest 失去全部虚拟中断、停在早期初始化；loader 侧 `OS Loader Info` 块出现，`PageFault Entries:554` / `Panics:0` / `Drops:0`，`System Panic` 标记 0。
+- 还原：`git checkout-index -f -- OSLoader/LowLevelAPI/llapi.c` → `TEMP` 计数 0 → 重建（rom 93,580 B）→ 90 s 复跑 **86 行、STATUS=1、Info=0**，判据签名恢复。
+- 结论：**标志残留 ⇒ 虚拟中断永久停摆（guest 冻结）** 的因果链被直接证实；但 E1 本身（`reload_DFLPT_seg()==2`）无法从镜像外部构造，仍属 V1 待真机/专项验证（未伪造为"E1 复现"）。
+
+### 11.5 回归与回滚
+
+- 最终 clean build 后再跑 EMU-02 120 s：**PASS**（标记全中、panic/timeout/psense 全 0、95 行），`result.json` 见 `out/emu02/runs/op006-final/`。
+- 回滚：`git revert 84c93da`（单 commit、4 文件，无持久化/配置/链接脚本影响）。
+- 遗留待验证：V1（E1 触发频率）、V2（队满概率/fault storm）、V3（多任务并发 `bool` 语义）、V5（`VM_Unconscious` 是否返回）、§11.3 的计数器采样限制。
+- 顺带发现（工具链，非本 OP）：EMU-02 `build` 模式在 PS 5.1 下会把 cmake 的 gcc stderr 首行当 `NativeCommandError`，配合 `$ErrorActionPreference='Stop'` 产生假失败（产物其实已生成）；已记入 `audit/05-emu02-harness.md`，本次用「手工 clean build + `-SkipBuild`」绕行。

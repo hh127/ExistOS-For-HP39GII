@@ -7,11 +7,11 @@
 
 ## 当前状态
 
-- **当前分支 / Commit**：`build-125-opt` / `3201337`（本地集成分支：`opt/op-005a-swi-visibility` 已快进合并，含 OP-001…OP-005a 五个修复与 `audit/` 文档；tag `build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动）
-- **当前所处阶段**：**阶段 5（第二轮优化）——OP-006 设计完成，待阶段门批准**；阶段 4 的 5 个优化点已全部完成并合并
-- **当前进行项**：`audit/03-design-OP-006.md`（缺页标志 4 类出口统一收口清零）已产出：逐行复核确认**实际 8 个出口**（S1–S8），方案 M1–M5，决策点 D1–D5，A/B 用 EMU-02
-- **当前阻塞 / 待用户确认**：OP-006 阶段门——批准 D1–D5（建议：D1-A 内联收口 + `volatile`、D2 静默出口改 panic、D3-A 队满计数+清标志、D4 保留 stuck 计数、D5 不改死码分支）；批准后进阶段 4 实施
-- **下一步动作**：等 OP-006 阶段门批准 → 建 `opt/op-006-*` 分支 → 单 commit 实施 → EMU-02 A/B（含 TEMP 注入验证）→ 回填实施记录
+- **当前分支 / Commit**：`opt/op-006-pagefault-exit` / `84c93da`（父链 `4eccca0` docs → `3201337` 集成分支；`tag build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动）
+- **当前所处阶段**：**阶段 5 第 1 点 OP-006 已实施完成（2026-11-28），待阶段 4→5 门（用户验收）**；阶段 4 的 5 个优化点已全部完成并合并
+- **当前进行项**：OP-006 缺页标志出口收口已提交（4 文件 +53/−19）：8 个出口统一收口、E4/E6/E7 静默出口 panic 化、ISR 队满计数+清标志、`volatile` 同步、新增 `PageFault Entries/Panics/Drops` 计数输出
+- **当前阻塞 / 待用户确认**：阶段 4→5 门——验收 OP-006（clean build 0 error/9 warning、EMU-02 A/B PASS、TEMP 机制注入）并决定下一步（合并 6 个 `opt/op-*` / 继续 EMU-03 图形链 / OP-006 真机待验证项）
+- **下一步动作**：用户验收 → 合并分支或继续阶段 5 下一点（候选：OP-002/OP-003 真机注入、EMU-03；OP-007 需先回收 SRAM）
 - **阶段 1 进度**：**T1 139/139（100%）、T2 356/356（100%）**；六批模块报告全部完成（`osloader-core.md`/`osloader-drivers.md`/`system-kernel.md`/`system-graphics.md`/`system-fs-apps.md`/`build-and-emu.md`）
 
 ---
@@ -171,7 +171,7 @@
 
 | 编号 | 简短标题 | 设计文档 | 改动文件（预计） | 状态 | 预期收益（估算） | Commit |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `OP-006` | 缺页标志出口统一收口清零（复核确认 **8 个**出入口，S1–S8，非仅 4 类） | `03-design-OP-006.md` | `vmMgr.c`、`vectors.c`、`llapi.c`、`start.c` | **设计完成，待阶段门批准** | 消除"一次非 panic 缺页残留 → 虚拟中断永久停摆"；静默永挂改为可见 panic；新增 3 个计数（EMU-02 可直接断言） | — |
+| `OP-006` | 缺页标志出口统一收口清零（复核确认 **8 个**出入口，S1–S8，非仅 4 类） | `03-design-OP-006.md` | `vmMgr.c`、`vectors.c`、`llapi.c`、`start.c` | **已完成 2026-11-28（待验收）** | clean build 0 error/9 warning（零新增）、+53/−19；rom.bin 93,336→**93,580 B**、sb 93,808 B、sys 5,274,932 不变、text 91,440 / bss 390,644 / dec 484,188（SRAM 余 **40,100 B**）；**EMU-02 A/B PASS**（新 95 行 vs 基线 `3201337` 93 行，标记全一致、panic/timeout/psense=0）；**TEMP 机制注入**：强制标志残留 → guest 失去虚拟中断（205 行、`PageFault Entries:554`），还原后签名恢复（86 行/Info=0） | `84c93da` |
 
 **阶段 4 门禁（每个 OP 必做）**
 - 构建：clean build 0 error、warning 数不高于基线 9；`git diff --stat` 仅触及设计文档列出的文件。
@@ -183,6 +183,7 @@
 - OP-002：**D1=M1+M2（重试 1 次，即最多 2 次尝试）**；**D2-A（超时视为失败：关 GPMI 中断、清挂起、`MTD_upOpaFin(0x0E0E0E0E)`）**。
 - OP-003：**D1 写/擦失败码统一 `1`**（与读链坏块 −1、空页 1 区分开，`1` 表示"操作失败"）；"读链立即失败"与"统一出口"**不并入**本次，留后续。
 - OP-005a：**D1 对所有慢速 SWI 失败路径写 `-1`**（A 全量；契约扩展/50 条包装留 005b）。
+- OP-006：**D1-A（内联 `pagefault_end`/`pagefault_fail` 收口 + `volatile`）、D2（E4/E6/E7 静默出口改 panic）、D3-A（ISR 队满计数+清标志）、D4（保留 `g_pagefault_stuck_cnt`）、D5（不改死码分支）**；2026-11-28 批准并已实施（`84c93da`）。
 
 **待验证项（阶段 4 后余留，按优先级）**
 - **OP-001**：真机 USB MSC 枚举与 INQUIRY 字段（vendor/product/rev）、LBA40 命令通道往返、cluster3 RAW 读语义（设计 §9 共 6 项）。
@@ -190,8 +191,9 @@
 - **OP-003**：真机 psense 失败注入，确认写/擦错误链实际命中且返回失败。
 - **OP-004**：panic 面板人工触发（UND/DAB/VM OOM 路径），确认 `System Panic!` 与原因串正常显示。
 - **OP-005a**：队满注入的可复现脚本仍未完成；**计数器运行时读数已取得**（EMU-01 全链路 120 s，`SWI Queue MaxDepth:0` / `SWI Queue Drops:0`，各 2 次采样）；队满失败分支运行时行为仍未实测。
+- **OP-006**：V1 `reload_DFLPT_seg()==2`（E1）的真实触发频率与真机 DFLPT 段命中场景（TEMP 注入只模拟"标志残留"机制，非 E1 精确路径）；V2 队满概率/长时间 fault storm；V3 多任务并发下 `bool` 语义；V5 `VM_Unconscious` 是否返回；**正常路径计数器在 EMU-02 窗口内不可采样**（`vTask1` 每 ~30 s 的 `printTaskList` 被忙 guest 饿死，`start.c:133-145`），需 EMU-03/guest 空闲或真机读取。
 - **通用**：**EMU-01 全链路已完成（2026-11-28）**（方法/证据：`audit/04-emu01-fullchain.md`；脚本与日志在仓库外 `out/phase4/emu01/`）：fixture / 上游 `af62335` / 本次 `4d75862` 三组均 boot 到 guest `SYSTEM STATUS`，`Virtual Memory Enable.`=1，panic/timeout/psense 全 0；5 个 OP 的运行时回归随之从 loader 引导段提升到 guest 全链路（USB/psense 注入/panic 面板/队满注入仍属真机或 EMU 专项）。
-- **验证链**：**EMU-02 统一入口已完成（2026-11-28）**（脚本 `out/emu02/emu02.ps1`，产物 `out/emu02/runs/<tag>/result.json`）：一条命令完成「构建 → 注入 → 限时运行 → 标记断言 → PASS/FAIL」，两条自测均 PASS（`-SkipBuild` 与否各一）；含构建时 13 s / 0 error / 0 warning。说明见 `audit/05-emu02-harness.md`。
+- **验证链**：**EMU-02 统一入口已完成（2026-11-28）**（脚本 `out/emu02/emu02.ps1`，产物 `out/emu02/runs/<tag>/result.json`）：一条命令完成「构建 → 注入 → 限时运行 → 标记断言 → PASS/FAIL」；说明见 `audit/05-emu02-harness.md`。已知缺陷：PS 5.1 下 build 模式假失败（见该文件 §7-7），当前以「手工 clean build + `-SkipBuild`」绕行；本次 OP-006 的 A/B 即用此方式。
 
 ---
 
