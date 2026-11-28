@@ -8,7 +8,7 @@
 ## 当前状态
 
 - **当前分支 / Commit**：`build-125-opt` / `a7c71af`（集成分支，已包含阶段 4 的 5 个 OP + OP-006/006b + OP-008 + EMU-01/02/03 + PR 物料；`tag build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动）
-- **当前所处阶段**：**阶段 5 —— OP-006/006b 已完成；OP-008 已实施并合并进 `build-125-opt`，待阶段 4→5 门验收**（2026-11-29）。PR 正文 `audit/07-pr-build-125-opt.md`、离线物料在 `D:\github\HP39GLL\out\pr\`（**22 commits 后需重生成**）
+- **当前所处阶段**：**阶段 5 —— OP-006/006b 已完成；OP-008 已实施并合并进 `build-125-opt`，待阶段 4→5 门验收**（2026-11-29）。PR 正文 `audit/07-pr-build-125-opt.md`、离线物料在 `D:\github\HP39GLL\out\pr\`（**已按 23 commits 重生成，2026-11-29**）
 - **合并记录（2026-11-28 步骤①）**：`build-125-opt` 由 `4eccca0` 快进至 `77d66a3`（后追加 `ff9408e`/`ef16a92`/`e66ab9a`/`8884ab5`/`03bde63`）；6 个 `opt/op-*` 中 **5 个审计分支**（op-001 / op-002-003 / op-004 / op-005a / op-006）均已是祖先并包含；**`opt/from-build125`（tip `03be4ba`，早期 devkit/perf-boot 实验，含 `devkit/setup-*.ps1` 等 43 文件差异）与本审计无关，未并入**（其 `devkit/` 脚本仅作 EMU-03 只读参考，存于 `out/emu03/ref/`）
 - **OP-008 合并（2026-11-29）**：`opt/op-008-uicore-bounds` 以 `--ff-only` 并入 `build-125-opt`（`5d48736..e43ac52`，4 commits：design `5d48736`、`b82ba80`、`5eb5ecc`、docs `e43ac52`）；合入后 `build-125-opt` 为 22 commits ahead（加本记录 commit 共 23），源码 diff 10 files **+345/−102**（`System/` 由 0 → +150/−32）
 - **最终门禁（2026-11-28，HEAD `03bde63`，删 `build/` 后 clean build）**：**0 error / 9 warning（=基线）**、12 s；`ExistOS.sys` 5,274,932 B（不变）、`rom.bin` 93,760 B、`OSLoader.sb` 93,984 B；EMU-02 `-Tag pr-validate-final` **PASS**（102 行、Booting 2 / SysBooting 1 / STATUS 1 / VMEnable 1、panic·timeout·psense·noSystem·interrupted 全 0、`git_dirty=false`）
