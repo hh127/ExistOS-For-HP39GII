@@ -1,0 +1,198 @@
+# ExistOS 固件与模拟器优化任务看板（纯净上游分支）
+
+> **说明**：本文件为动态进度看板，由 DeepSeek Harness 在每轮任务/批次结束时同步更新。所有规则与硬约束见根目录 `AGENTS.md`。
+> **写权限边界（阶段 0–4）**：阶段 3 及以前仅允许写 `audit/` 下的 Markdown；**阶段 4 起按设计文档改动固件源码**（必须独立分支 `opt/op-*`、单点单提交、固件与模拟器改动分开）。构建产物只写 Git 忽略的 `build/`；构建/冒烟日志与脚本写仓库外 `D:\github\HP39GLL\out\phase0\`（阶段 4 A/B 证据在 `out/phase4/`）。**`upstream/build-125` 分支保持零改动**。
+
+---
+
+## 当前状态
+
+- **当前分支 / Commit**：`opt/op-005a-swi-visibility` / `4d75862`（阶段 4 第 5 个 commit；分支链 `opt/op-001-msc-hardening` → `opt/op-002-003-mtd-gpmi` → `opt/op-004-panic-literal` → `opt/op-005a-swi-visibility`，均基于上游 `af62335`；`upstream/build-125` 仍零改动）
+- **当前所处阶段**：**阶段 4（固件增量优化实施）——已批准的 5 个优化点全部完成**（OP-001、OP-002、OP-003、OP-004、OP-005a），单点单提交、固件与模拟器改动分离
+- **当前进行项**：5 个 commit 的设计文档 §10/§11 实施记录与实测数据已回填；本看板队列表已同步
+- **当前阻塞 / 待用户确认**：**阶段 4→5 阶段门**——是否合并回 `upstream/build-125`、是否进入阶段 5（剩余 OP）、或先补 EMU-01 全链路验证；真机项（USB MSC 枚举/INQUIRY、NAND psense 失败注入、panic 面板、SWI 队满注入）需用户提供设备或授权
+- **下一步动作**：向用户汇报 5 commit 汇总 + 待验证清单，等用户决定合并/继续/暂停
+- **阶段 1 进度**：**T1 139/139（100%）、T2 356/356（100%）**；六批模块报告全部完成（`osloader-core.md`/`osloader-drivers.md`/`system-kernel.md`/`system-graphics.md`/`system-fs-apps.md`/`build-and-emu.md`）
+
+---
+
+## 阶段门确认记录（2026-11-27，用户确认）
+
+### A. T3 排除项 —— **已接受（26 类 / 8,036 文件全部排除）**
+
+- 用户明确接受 `coverage.md` §4 的 T3 排除口径；`Libs/*.libcpp/libc` 维持「只做符号级核对、不反编译、不重建」。
+- 后续若需改动排除边界：必须在 `coverage.md` 说明理由并同步本看板。
+
+### B. 环境信息与决策 —— **按建议执行，已生效**
+
+| 编号 | 决策 | 执行状态 |
+| :--- | :--- | :--- |
+| ENV-01 | **批准**：阶段 1 可只读研究 EmuGII `flash.initial.bin` 的 System/FTL 注入（不改仓库源码，脚本放仓外） | 待批次 6 实施（EMU-01） |
+| ENV-02 | **批准**：图形截图/按键注入等验证链增强放**仓库外脚本**（`D:\github\HP39GLL\out\phase0\`） | 待批次 4/6 实施（EMU-03） |
+| ENV-03 | **统一以 EmuGII 为唯一基准模拟器**；旧版 Emulator 仅作旁证 | 已生效（`00-baseline.md` §7） |
+| ENV-04 | **同意固化仓外构建脚本** | 已创建 `out/phase0/build.ps1`（构建入口，不写入仓库） |
+| ENV-05 | **先记录 EmuGII 本地修改**再取数 | 已保存 `out/phase0/emugii-local-diff.patch` 并登记 SHA256（见 `00-baseline.md` §10.1） |
+| ENV-06 | **接受**所有资源/性能/功耗结论标注为「模拟器实测」或「估算」 | 已生效（阶段 2 起执行） |
+| ENV-07 | `tools/edb-unix` 子模块**暂不初始化** | 已生效（仅影响 Linux 侧 `edb`，Windows 用 `tools/edb.exe`） |
+
+### C. 遗留文件
+
+- `audit/modules/coverage.md`（1,708 B，2026-11-27 12:51）经用户确认为**有用的全量源码覆盖清单模板，予以保留**；本会话未读取其内容，不作为证据。
+
+---
+
+## 阶段 0：纯净基线与测绘（只读）——已完成
+
+- [x] 核实 Git 状态、`arm-none-eabi-gcc 10.3` 工具链与构建命令
+- [x] 执行首次干净构建，记录固件产物大小与 `size`/`nm` 分布至 `audit/00-baseline.md`
+- [x] 带超时运行模拟器冒烟测试，记录初始启动日志与可观测能力
+- [x] 扫描全仓并填充 `audit/coverage.md`（T1 / T2 / T3 分级初版 + 分批计划）
+- [x] **[阶段门] 用户确认阅读范围与 T3 排除项**（2026-11-27，见上节）
+
+### 阶段 0 基线速查（详见 `00-baseline.md`）
+
+| 项目 | 基线值 |
+| :--- | :--- |
+| 构建 | 成功；0 error / 9 warning（全部为 KhiCAS 第三方头文件 `-Wregister`）；100 编译步骤；`-j8` 约 9 s |
+| 产物 | `ExistOS.sys` 5,274,932 B；`OSLoader.sb` 93,248 B；`rom.bin` 93,012 B |
+| 内存 | System vmROM 6 MiB 已用 83.8%（余 1,021,029 B）；OSLoader 512 KiB SRAM 已用 92.3%（余 40,099 B） |
+| 覆盖清单 | 跟踪文件 8,531：T1 **139** 文件/35,045 行；T2 **356** 文件/243,519 行；T3 **8,036** 文件（已确认排除） |
+| 冒烟 | 本次 `rom.bin` 在 EmuGII 启动至 `Booting...`；本次 `ExistOS.sys` 在旧版模拟器完整启动至 `SYSTEM STATUS`（4.2 s）；全链路联合冒烟待 EMU-01 |
+
+---
+
+## 阶段 1：分模块全量源码审计（只读）——已完成（2026-11-27）
+
+| 批次 | 主题 | 产出 | T1 文件/行 | T2 文件/行 | 状态 |
+| ---: | :--- | :--- | ---: | ---: | :--- |
+| 1 | OSLoader 启动链、虚拟内存、页表与 SWI 边界 | `audit/modules/osloader-core.md` | 41 / 6,564 | 9 / 12,262 | **已完成（2026-11-27）** |
+| 2 | OSLoader 外设驱动与 HAL（显示/键盘/时基/调频/NAND/FTL/USB/电源） | `audit/modules/osloader-drivers.md` | 30 / 6,925 | 158 / 118,183 | **已完成（2026-11-27）** |
+| 3 | System 启动链、FreeRTOS 内核适配与内存管理 | `audit/modules/system-kernel.md` | 23 / 2,987 | 24 / 24,079 | **已完成（2026-11-27）** |
+| 4 | System 图形层与 UI 交互主循环 | `audit/modules/system-graphics.md` | 12 / 7,607 | 0 / — | **已完成（2026-11-27）** |
+| 5 | System 文件系统适配（FatFs）与应用移植胶水层 | `audit/modules/system-fs-apps.md` | 10 / 4,333 | 140 / 80,540 | **已完成（2026-11-27）** |
+| 6 | 构建链、链接脚本、打包签名工具与模拟器/验证脚本 | `audit/modules/build-and-emu.md` | 23 / 6,629 | 25 / 8,455 | **已完成（2026-11-27）** |
+| — | **[阶段门]** T1/T2 覆盖率达 100%，排除项均已确认（A 已完成） | — | — | — | **已完成（2026-11-27）** |
+
+> 每批报告强制包含：模块职责/核心函数、数据流与控制流、资源占用（RAM/栈/堆/CPU/外设/DMA）、优点、缺点与风险（正确性/性能/功耗/可维护性，带 `file:line`）、疑点与待验证项、初步优化候选。
+
+### 批次 1 完成快照（2026-11-27）
+
+- [x] OSLoader 启动与异常/SWI 链（start/vectors/stub/debug/utilities/msc_disk/stmp37xxNandConf）
+- [x] LLAPI 契约（`llapi_code.h`、`LowLevelAPI/llapi.c/h`）
+- [x] 引导管理与会话服务（`boot/core`、`boot/services/*`、HAL/board、clkctrl、interrupt、`stmp_irqController.c`）
+- [x] 虚拟内存/MMU/页表（`VmMgr/vmMgr`、`mmu`、`mapList`）
+- [x] 压缩页后端结构化核对（tlsf/minilzo/quicklz）
+- [x] 汇总写入 `audit/modules/osloader-core.md`（445 行）并回填 `coverage.md` 批次 1 状态
+- **覆盖**：T1 41/41 文件（6,564 行）、T2 9/9 文件（12,262 行），本批 100%
+- **发现**：正确性 23 项 / 性能 13 项 / 功耗 4 项 / 可维护性 12 项；初步优化候选 24 条；待验证 20 项
+- **最高优先级风险**：① 缺页标志 `g_vm_in_pagefault` 四类出口不清零 → VM 中断停摆（`vmMgr.c:683-699,925,953-955,992-996`）；② ZRAM 按 3:1 硬编码、OOM 直接杀 guest（`SystemConfig.h:52`、`vmMgr.c:365-392,742-753`）；③ 慢速 SWI 队满静默丢失（`llapi.c:279`、`vectors.c:207-209`）；④ `checkAddressValid` 对 <512KB 无条件放行且忽略 perm（`vmMgr.c:529-532`）；⑤ LZO 定长解压 + 接受 overrun（`vmMgr.c:779-788`）；⑥ MSC 固定缓冲越界/判空不对称（`msc_disk.c:180,311-318,392-397`）；⑦ 字符串字面量 `strcat`（`start.c:337`+`vectors.c:252`）
+
+### 批次 2 完成快照（2026-11-27）
+
+- [x] 5 条只读审计流（T1 显示/输入/时基/电源；T1 存储/USB；T2 tinyusb+dhara；T2 FreeRTOS；T2 寄存器头）全部完成
+- [x] 合并为 `audit/modules/osloader-drivers.md`（459 行，寄存器二轮复核后）：统一编号 C52/P12/W6/M11（高严重度 19）；优化候选 OP-DRV/STO/USB/LIB 共 44 条
+- [x] 合并者直接抽检 52 处源码行段/符号（正文 ✔ 171 处），修正草稿 A–L；寄存器流完成第二轮复核（ICOLL 运行路径修正、APBX_CHn 地址缺陷升级）
+- **覆盖**：T1 30/30（6,925 行）、T2 158/158（118,183 行；机器口径 `out/phase0/batch2-files.csv`；`coverage.md` 原 157/118,163 少计 `Component3rd/CMakeLists.txt` 20 行，已修正为归入批次 2）
+- **最高优先级风险**：① USB MSC 内存安全面（INQUIRY 3B 溢出 `msc_disk.c:176-182`；`MscSetCmd` 32B 定长越界读 `:367-370`；空首字节任意写 `:384-388`；`binBuf` 实为 VM 页缓存池 `start.c:412-425`）；② GPMI 写/擦完成描述符比较错链→失败静默成功 `stmp_gpmi.c:1286-1299`；③ MTD 重试计数 `retry_cnt--` 不可达→任务挂死 `mtd_up.c:144-169`；④ `FTL_Sync`/`FTL_ClearAllSector` 绕队列直调 dhara `FTL_up.c:405-420`；⑤ 显示右缘漏刷/异步 TOCTOU `stmp_lcdif.c:490-509`、`display_up.c:69-93`；⑥ tick 偏快 2.4–5.7%；⑦ 寄存器 APBX_CHn 地址偏移 0xC0（休眠代码）
+
+### 批次 2 执行计划（已完成，2026-11-27）
+
+- **范围**：T1 30 文件/6,925 行 + T2 157 文件/118,163 行（`coverage.md` 批次 2 行；清单底表 `out/phase0/batch2-files.csv`）
+- **并行审计流**（均为只读，草稿写入 `audit/modules/`）：
+  - `drv-display`：显示/输入/时基/电源/时钟/板级/音频/RTC（22 文件 ≈3,136 行）
+  - `drv-storage-usb`：GPMI/NAND、MTD、FTL(dhara 适配)、USB DCD/描述符/tusb 配置（8 文件 ≈3,655 行）
+  - `t2-usb-dhara`：tinyusb 编译子集 + dhara API（81 文件 ≈25,120 行，结构化）
+  - `t2-rtos`：OSLoader FreeRTOS 源/port/配置（28 文件 ≈25,443 行，结构化）
+  - `t2-registers`：STMP3770 寄存器头 48 文件（≈67,739 行，按被引用宏/位域反查）
+- **合并产出**：`audit/modules/osloader-drivers.md`；合并者抽检关键行号后回填 `coverage.md`/本看板
+- **承接批次 1 线索**：FTL 扇区语义与 swap 区重叠、`MTD_ReadPhyPage` 返回值丢弃、ICOLL BY4、UART/LCD/键扫时序、MSC 缓冲落点
+
+---
+
+### 批次 3 完成快照（2026-11-27）
+
+- [x] 3 条只读审计流（System 启动/运行时基础；FreeRTOS 移植层与 SWI 胶水；T2 System FreeRTOS 内核与头文件）全部完成
+- [x] 合并为 `audit/modules/system-kernel.md`（306 行）：统一编号 C14/P6/W3/M7，高严重度 5 条；优化候选 OP-KRN/OP-SWI/OP-RT
+- [x] 合并者直接抽检 35 组源码段落、90+ 行（正文 ✔），修正草稿 9 处（T2 计数 24/24,079、tasks.c diff 方向、DECDEF_LLSWI 50、IRQ/SVC 共享 4KB 栈描述等）；后再按批次 2 实际报告更新跨批衔接
+- **覆盖**：T1 23/23（2,987 行）、T2 24/24（24,079 行）
+- **最高优先级风险**：① 慢速 SWI 队满静默丢/无错误码（宿主 `vectors.c:207-209`、`llapi.c:279,455-457`）；② 临界区期间 tick 丢弃 + 临界区计数双状态（`llapi.c:145-149,325-328`、`portISR.c:46,116-138`）；③ 栈保护全关 + IRQ/SVC 共用 4KB `.sys_stack`（`FreeRTOSConfig.h:68,110`、`sys_ld.script:104-108`）；④ 伪 IRQ 上下文内 printf/VROMLoaderLoad/vTaskDelete（`SysIRQ.c:27-28,53,58-60,100-101`）；⑤ 内存三口径 200K/160K/276K，`_sbrk` 超链接窗口 60KiB（`llapi.c:613`）；⑥ C++ 红线未落实（`System/CMakeLists.txt:73` 注释、全仓无 `-fno-rtti`、`-lrdimon`）
+
+### 批次 4 完成快照（2026-11-27）
+
+- [x] 2 条只读审计流（UI 核心/SystemUI/CrashLog；GuiLite 与语言/配置资源）完成
+- [x] 合并为 `audit/modules/system-graphics.md`（305 行）：统一编号 C15/P9/W3/M9（高严重度 8）；优化候选 OP-UI-01..13、OP-RES-01..06
+- [x] 合并者直接核对关键行 >40 处（正文 ✔），修正草稿（GuiLite 实测 4,313 行 / 120,705 B；状态栏/渲染量化复算；GUI 死代码结论核实）
+- **覆盖**：T1 12/12（7,607 行），T2 0
+- **最高优先级风险**：① 帧缓冲生命周期与异步 flush 冲突/UAF（`UICore.cpp:343-345`、`display_up.c:69-93`、`llapi.c:479`）；② SimpShell `\b` 无符号下溢越界写（`UICore.h:915,1041-1051`）；③ 窗口标题 `pvPortMalloc(strlen)`+`strcpy` 堆溢出（`UICore.h:426-427`）；④ 无界 vsprintf 踩 3.2KB 栈（`UICore.h:219-222`）；⑤ 文件管理器堆/字符串无界（`UICore.cpp:525,546-576`）；⑥ 渲染放大 ≈32.7×/帧（614 SWI、1.06MB/整屏，估算）；⑦ `GuiLite.h` 死代码 4,313 行；⑧ GBK 字模索引无校验（`UICore.h:175-181`）
+
+### 批次 5 完成快照（2026-11-27）
+
+- [x] 3 条只读审计流（SystemFS/warpper/FatFs；KhiCAS 应用胶水 + tjpgdec；键盘头 + GMP/LibTomMath 头）完成
+- [x] 合并为 `audit/modules/system-fs-apps.md`（333 行）：统一编号 C19/P9/W5/M9（高严重度 7）；优化候选 OP-FS-01..09、OP-APP-01..07、OP-MATH-01..05
+- [x] 合并者抽检 22 组、约 210 行（正文 ✔），修正草稿 7 处（CP936 双表 ~174KB、FR_NO_FILESYSTEM 语义、kcasporing_gl.h 本地副本、vendored 工具链含 arm-none-eabi-nm 等）
+- **覆盖**：T1 10/10（4,333 行）、T2 140/140（80,540 行）
+- **最高优先级风险**：① 挂载半成品/双入口（`SystemFs.c:104-140`、`UICore.cpp:936-963`）；② CrashLog 必然失效（`CrashLog.c:46-59`、`main.c:141-144`）；③ 断言/异常上下文写 FatFs（`CrashLog.c:317-352`）；④ `memory_load` 条件反转（`khicas_stub.cpp:941-947`）；⑤ guest `f_sync` 与 MSC/VM 并发同一 FTL 映射（`ff.c:1099-1100`、`FTL_up.c:405-420`）；⑥ KhiCAS 96KB 栈 + 32.5KB 未用虚屏；⑦ 渲染 127 SWI/帧、无脏矩形；⑧ C++ ABI/异常符号风险（libcas 引用 `__throw_bad_alloc`）
+
+### 批次 6 完成快照（2026-11-27）
+
+- [x] 2 条只读审计流（构建链/链接脚本/CI/nix；sbtools SB 打包 + sys_signer）完成
+- [x] 合并为 `audit/modules/build-and-emu.md`（303 行）：统一编号 C17/P5/W2/M10（高严重度 6）；优化候选 OP-BLD-01..08、OP-SEC-01..05、OP-EMU-01..04
+- [x] 合并者抽检 20 组 40+ 处行段（正文 ✔），修正草稿 10 处（T1 计数 6,629、System 脚本 `.data.*` 通配、libelf 不进最终二进制、elf.c 缺陷定位等）
+- **覆盖**：T1 23/23（6,629 行）、T2 25/25（8,455 行）；`Other-T2` 空（`OSLoader/Component3rd/CMakeLists.txt` 已归批次 2）
+- **最高优先级风险**：① SB 打包失败无门禁（`elftosb.c:456,460`、`sb.c:500-511`、`OSLoader/CMakeLists.txt:134-138`）；② C++ 异常/RTTI 红线（`System/CMakeLists.txt:73,79`）；③ 堆三口径/越窗 60KiB（`sys_ld.script:3`、`newlib_stub.c:43`、`SystemConfig.h:24`）；④ 镜像无签名/可重打包（`sb.c:313,371-377,479-486`、`sys_signer/main.c:129`）；⑤ 产物不可复现（`System/CMakeLists.txt:94-107`、`sb.c:148-157`、`build.yml:82-83`）；⑥ 链接脚本通配缺失→orphan 段落点待 `.map` 验证
+
+## 阶段 2：全量总表与瓶颈排行（只读）——已完成（2026-11-27）
+
+- [x] 汇总输出《全量优缺点总表》至 `audit/02-summary.md`（364 行；6 模块横向对比 + 10 主题瓶颈 + OP-001..OP-044）
+- [x] 完成跨模块结构性瓶颈扫描（10 主题：内存三维/显示/SWI 与临界区/时基/键盘/存储与 FS/USB MSC/构建与验证/栈与并发/编码债）
+- [x] 输出去重并按“收益 vs 风险”排序的 `OP-XXX` 候选清单（原始 147 条 → 44 条：高 27/中 16/低 1；Top10 按 AGENTS §6 模板展开）
+- [x] **[阶段门]** 用户选定进入阶段 3 的优化项（2026-11-28 全选：OP-001、OP-002+OP-003、OP-004、OP-005a）
+- [x] 输出阶段 3 单点设计 5 份：`audit/03-design-OP-001.md`、`03-design-OP-002.md`、`03-design-OP-003.md`、`03-design-OP-004.md`、`03-design-OP-005a.md`
+- [x] **[阶段门]** 用户批准设计并下令按序实施（2026-11-28 m00211「批准，按顺序开始」；决策：OP-002 D1=重试 1 次、D2-A 超时视为失败并关 GPMI 中断清挂起；OP-003 D1 失败码统一 `1`；OP-005a D1 全量失败写 `-1`）
+- [x] 阶段 4 实施：**OP-001/OP-002/OP-003/OP-004/OP-005a 全部完成**（5 个 commit，单点单提交；实测与 A/B 见下方队列表）
+
+---
+
+## 阶段 3–6：固件增量优化队列（阶段 3 设计完成，阶段 4 已实施 5 项）
+
+### 阶段 3 设计快照（2026-11-28，仅 `audit/`，源码 diff 为空）
+
+| 编号 | 简短标题 | 设计文档 | 改动文件（预计） | 状态 | 实测收益（A/B 摘要） | Commit |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `OP-001` | MSC 应用层边界加固（8 缺陷：INQUIRY/命令缓冲/下溢/binBuf 越界/NULL/FTL 返回码/SCSI resplen） | `03-design-OP-001.md` | `msc_disk.c`、`start.c`、`Config/SystemConfig.h` | **已完成 2026-11-28** | clean build 0 error/9 warning（零新增）；rom.bin 93,012→93,028 B、OSLoader.sb 93,248→93,264 B、ExistOS.sys 不变、SRAM dec 484,189→484,190 B（余 40,098 B）；EmuGII S1 通过至 `Booting...` | `fca3aa2` |
+| `OP-002` | MTD 超时重试计数死循环（`retry_cnt--` 不可达）；超时视为失败并清 GPMI 挂起 | `03-design-OP-002.md` | `mtd_up.c`、`start.c`（计数输出） | **已完成 2026-11-28** | clean build 0 error/9 warning（零新增）；rom.bin 93,012→93,188 B、sb 93,424 B、sys 不变、text 91,049 / bss 391,036 / dec 484,189 B；**TEMPORARY 超时注入 A/B**：`MTD Waiting Timeout!` 15 条、每 op ≤2 次尝试（`!1`→`!0`）、无挂死、串口继续至 189 行；S1 冒烟 85 行至 `Booting...` | `63caa01` |
+| `OP-003` | GPMI 写/擦完成判定比较错链（失败谎报成功） | `03-design-OP-003.md` | `stmp_gpmi.c` | **已完成 2026-11-28** | clean build 0 error/9 warning；3+/3−；rom.bin 93,196 B、sb 93,424 B、sys 不变；S1 冒烟 81 行、`psense compare ERROR` 0 / `MTD Waiting Timeout` 0 / 至 `Booting...`（正常路径无误报）；真实 psense 失败注入待真机 | `95f8133` |
+| `OP-004` | `VM_Unconscious` 字符串字面量 `strcat`（UB + 求值顺序） | `03-design-OP-004.md` | `start.c`、`vectors.c`、`vmMgr.c`（原型） | **已完成 2026-11-28** | clean build 0 error/9 warning；3 files +17/−4；rom.bin 93,172 B、sb 93,408 B、sys 不变、text 91,033 / bss 391,052 / dec 484,189 B；S1 冒烟 91 行、panic 0、至 `Booting...` | `8220f95` |
+| `OP-005a` | 慢速 SWI 队满静默丢：最小可见化（计数 + 失败写 `pRet`） | `03-design-OP-005a.md` | `vectors.c`、`llapi.c`、`start.c` | **已完成 2026-11-28** | clean build 0 error/9 warning；+19/−1；rom.bin 93,336 B、sb 93,568 B、sys 不变、text 91,198 / bss 390,888 / dec 484,190 B；S1 150 s / 200 s 冒烟 95 / 121 行、panic/timeout/psense 全 0、至 `Booting...`；**队满注入未完成、计数器无运行时读数**（待验证）；FreeRTOS 返回值语义已静态确认 | `4d75862` |
+
+**实施顺序建议（与用户选定一致）**：OP-001（证据最硬、单文件）→ OP-002+OP-003（同一失败链两端，连续 commit、共用 A/B）→ OP-004（数行、panic 路径、低风险）→ OP-005a（可观测性，与 OP-004 同批不同 commit）。
+
+**阶段 4 门禁（每个 OP 必做）**
+- 构建：clean build 0 error、warning 数不高于基线 9；`git diff --stat` 仅触及设计文档列出的文件。
+- 静态：设计文档 §2 行号未漂移；ISR/异常路径无新增长路径或阻塞调用。
+- A/B：按各设计文档 §7 执行；无真机/EMU-01 时以"构建 + 静态"为合并门禁，运行时项登记为待验证。
+- 拆分：固件 commit 与模拟器（`EMU-*`）改动严格分离；OP-002/003 成对连续提交。
+
+**设计决策点（已定，2026-11-28 用户批准）**
+- OP-002：**D1=M1+M2（重试 1 次，即最多 2 次尝试）**；**D2-A（超时视为失败：关 GPMI 中断、清挂起、`MTD_upOpaFin(0x0E0E0E0E)`）**。
+- OP-003：**D1 写/擦失败码统一 `1`**（与读链坏块 −1、空页 1 区分开，`1` 表示"操作失败"）；"读链立即失败"与"统一出口"**不并入**本次，留后续。
+- OP-005a：**D1 对所有慢速 SWI 失败路径写 `-1`**（A 全量；契约扩展/50 条包装留 005b）。
+
+**待验证项（阶段 4 后余留，按优先级）**
+- **OP-001**：真机 USB MSC 枚举与 INQUIRY 字段（vendor/product/rev）、LBA40 命令通道往返、cluster3 RAW 读语义（设计 §9 共 6 项）。
+- **OP-002**：真机 NAND 超时/坏块注入（当前仅 TEMPORARY 软件注入，非硬件故障场景）。
+- **OP-003**：真机 psense 失败注入，确认写/擦错误链实际命中且返回失败。
+- **OP-004**：panic 面板人工触发（UND/DAB/VM OOM 路径），确认 `System Panic!` 与原因串正常显示。
+- **OP-005a**：队满注入的可复现脚本仍未完成；**计数器运行时读数已取得**（EMU-01 全链路 120 s，`SWI Queue MaxDepth:0` / `SWI Queue Drops:0`，各 2 次采样）；队满失败分支运行时行为仍未实测。
+- **通用**：**EMU-01 全链路已完成（2026-11-28）**（方法/证据：`audit/04-emu01-fullchain.md`；脚本与日志在仓库外 `out/phase4/emu01/`）：fixture / 上游 `af62335` / 本次 `4d75862` 三组均 boot 到 guest `SYSTEM STATUS`，`Virtual Memory Enable.`=1，panic/timeout/psense 全 0；5 个 OP 的运行时回归随之从 loader 引导段提升到 guest 全链路（USB/psense 注入/panic 面板/队满注入仍属真机或 EMU 专项）。
+
+---
+
+## 模拟器与验证链优化队列（与固件 Commit 严格隔离）
+
+| 编号 | 优化目标 | 状态 | 验证结果 | Commit |
+| :--- | :--- | :--- | :--- | :--- |
+| `EMU-01` | 无头全链路冒烟：跑本次 loader + 本次 System 到 guest `SYSTEM STATUS`；采用“fixture NAND 镜像页 1984 注入”法，不改 EmuGII | **已完成 2026-11-28** | 三组 A/B/C 全链路通过（fixture/上游 `af62335`/本次 `4d75862`）；本次构建多输出 `Flash IO_Timeouts:0`、`SWI Queue MaxDepth:0`、`SWI Queue Drops:0`，panic/timeout/psense 全 0；方法见 `audit/04-emu01-fullchain.md` | `—`（仅 audit 文档；源码/模拟器零改动） |
+| `EMU-02` | 统一验证脚本：构建 → 超时冒烟 → 关键日志断言 → 机器可读结果；构建入口已固化为 `out/phase0/build.ps1` | 进行中（构建入口已固化） | — | — |
+| `EMU-03` | 图形/按键自动化：LCD 截图与按键注入，支撑图形层视觉回归 | **已批准，待批次 4/6 实施** | — | — |
+| `EMU-04` | EmuGII 外部修改（`stmp3770_lcdif.c`）登记与基线还原策略 | **已完成登记**（`out/phase0/emugii-local-diff.patch`） | — | — |
