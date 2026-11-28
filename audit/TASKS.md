@@ -7,12 +7,13 @@
 
 ## 当前状态
 
-- **当前分支 / Commit**：`build-125-opt` / `ef16a92`（集成分支，已包含阶段 4 的 5 个 OP + OP-006 + OP-006b + EMU-02 build 模式修复与文档；`tag build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动）
-- **当前所处阶段**：**阶段 5 第 1 点 OP-006 已实施完成（2026-11-28），OP-006b 观测通道已完成，待阶段 4→5 门（用户验收）**；用户指令「1 2 3 按建议顺序执行」的三个步骤已全部完成
-- **合并记录（2026-11-28 步骤①）**：`build-125-opt` 由 `4eccca0` 快进至 `77d66a3`（后追加 `ff9408e`/`ef16a92`）；6 个 `opt/op-*` 中 **5 个审计分支**（op-001 / op-002-003 / op-004 / op-005a / op-006）均已是祖先并包含；**`opt/from-build125`（tip `03be4ba`，早期 devkit/perf-boot 实验，含 `devkit/setup-*.ps1` 等 43 文件差异）与本审计无关，未并入**（其 `devkit/` 脚本仅作 EMU-03 只读参考，存于 `out/emu03/ref/`）
-- **当前进行项**：步骤② 已完成——`out/emu02/emu02.ps1` build 段改为 Process 直读（带 build 模式自测 PASS），并以 `ff9408e` 增加 `PF Stats`/`Queue Stats` 确定性采样行（EMU-02 120 s：369 行、采样 24 次、panic·drop 全 0）；步骤③ 已完成——**EMU-03 图形/按键链建立**（`out/emu03/emu03.py`：QMP `screendump` 帧截图 + `input-send-event` 按键/点击注入；实测 4 帧/3 不同，注入 F2 后 5 帧全不同、668 行串口、进入 KhiCAS UI），文档 `audit/06-emu03-graphics-keys.md`
-- **当前阻塞 / 待用户确认**：阶段 4→5 门——验收 OP-006/OP-006b/EMU-02 修复/EMU-03 后决定下一步（合并回上游整理 PR / 继续阶段 5 下一 OP / 补 EMU-03 V1–V5）
-- **下一步动作**：等待阶段门；若继续，EMU-03 的 V1（鼠标点击生效性）、V3（帧 baseline diff 门禁）、V4（格式化镜像持久化）、V5（并入 EMU-02 入口）可先补，以便视觉类 OP（OP-004 面板/OP-009 帧缓冲/OP-008 UI）具备自动门禁
+- **当前分支 / Commit**：`build-125-opt` / `03bde63`（集成分支，已包含阶段 4 的 5 个 OP + OP-006 + OP-006b + EMU-02/03 + PR 物料；`tag build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动）
+- **当前所处阶段**：**阶段 4→5 门（评审就绪）**——选项①「整理 PR 物料」已完成（2026-11-28）：PR 正文 `audit/07-pr-build-125-opt.md`，离线物料在 `D:\github\HP39GLL\out\pr\`（16 个 patch、`build-125-opt.bundle`、4 份 evidence JSON）
+- **合并记录（2026-11-28 步骤①）**：`build-125-opt` 由 `4eccca0` 快进至 `77d66a3`（后追加 `ff9408e`/`ef16a92`/`e66ab9a`/`8884ab5`/`03bde63`）；6 个 `opt/op-*` 中 **5 个审计分支**（op-001 / op-002-003 / op-004 / op-005a / op-006）均已是祖先并包含；**`opt/from-build125`（tip `03be4ba`，早期 devkit/perf-boot 实验，含 `devkit/setup-*.ps1` 等 43 文件差异）与本审计无关，未并入**（其 `devkit/` 脚本仅作 EMU-03 只读参考，存于 `out/emu03/ref/`）
+- **最终门禁（2026-11-28，HEAD `03bde63`，删 `build/` 后 clean build）**：**0 error / 9 warning（=基线）**、12 s；`ExistOS.sys` 5,274,932 B（不变）、`rom.bin` 93,760 B、`OSLoader.sb` 93,984 B；EMU-02 `-Tag pr-validate-final` **PASS**（102 行、Booting 2 / SysBooting 1 / STATUS 1 / VMEnable 1、panic·timeout·psense·noSystem·interrupted 全 0、`git_dirty=false`）
+- **PR 范围**：17 commits（源码 8 files **+195/−70**，`System/` 零改动；总 diff 31 files +5376/−71）；离线物料 `out/pr/{patches×17, build-125-opt.bundle, evidence×4, PR.md}`；**建议 `--no-ff` 合并、不要 squash**（逐点可 revert）
+- **当前阻塞 / 待用户确认（阶段 4→5 门）**：是否把 `build-125-opt` 合并回上游/提交 PR；或继续阶段 5 下一 OP；或先补 EMU-03 V1/V3/V4/V5 视觉门禁
+- **下一步动作（候选）**：② 阶段 5 下一 OP（OP-007 需先回收 SRAM；OP-008 UI 堆/字符串批修；OP-002·OP-003 真机注入）；③ EMU-03 V1（鼠标点击生效性）、V3（帧 baseline diff 门禁）、V4（格式化镜像持久化）、V5（并入 EMU-02 入口）
 - **阶段 1 进度**：**T1 139/139（100%）、T2 356/356（100%）**；六批模块报告全部完成（`osloader-core.md`/`osloader-drivers.md`/`system-kernel.md`/`system-graphics.md`/`system-fs-apps.md`/`build-and-emu.md`）
 
 ---

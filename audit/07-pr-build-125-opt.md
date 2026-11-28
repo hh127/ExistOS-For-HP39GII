@@ -1,0 +1,192 @@
+# PR：`build-125-opt` — 审计驱动的 6 项单点修复 + 3 条验证链
+
+> 状态：**评审就绪（可合并）** ｜ 生成时间：2026-11-28 16:20（Asia/Shanghai）
+> 基线：`af62335`（`upstream/build-125` = tag `build-125`） ｜ 头：`03bde63`（分支 `build-125-opt`）
+> 审计基线文档：`audit/00-baseline.md`、`audit/02-summary.md`、`audit/TASKS.md`
+
+---
+
+## 0. 一句话摘要
+
+把阶段 0–2 审计（44 条 OP、275 项风险）中优先级最高的 5 个缺陷族（**OP-001/002/003/004/005a**）与阶段 5 首个虚拟内存缺陷（**OP-006** + 观测增强 **OP-006b**）做成**逐点独立、可单独回滚**的 commit，并配套 **EMU-01/02/03** 三条可复现验证链（全链路启动、统一回归门禁、图形/按键注入）与完整审计文档。
+
+- **17 个 commit**：7 个固件/观测 commit + 9 个验证链/文档 commit + 本 PR 文档 commit。
+- **源码净改动**：8 files **+195 / −70**（`OSLoader/`），`System/` 零改动。
+- **二进制影响**：`ExistOS.sys` 字节数不变（5,274,932 B）；`rom.bin` 93,012 → 93,760（+748 B）、`OSLoader.sb` 93,248 → 93,984（+736 B）；`rom.elf` text +749 / bss −748（**静态 RAM 反而少 748 B**）。
+- **门禁**：clean build **0 error / 9 warning（与基线同 9 条，零新增）**；EMU-02 全链路 **PASS**（详见 §4）。
+
+---
+
+## 1. 基线与范围
+
+| 项目 | 值 |
+| :--- | :--- |
+| 基线 commit | `af62335`（`upstream/build-125`，tag `build-125`） |
+| 本 PR 头 | `03bde63` + 本 PR 文档 commit |
+| 提交数 | 17（16 个功能/验证链/文档 commit + 本 PR 文档 commit） |
+| 改动文件 | 31：源码 8、审计文档 21、`AGENTS.md` 1、`.gitignore` 1 |
+| 源码改动 | `OSLoader/Config/SystemConfig.h`、`HAL/mtd_up.c`、`LowLevelAPI/llapi.c`、`VmMgr/vmMgr.c`、`drivers/stmp_gpmi.c`、`msc_disk.c`、`start.c`、`vectors.c` |
+| 工具链 | arm-none-eabi-gcc 10.3（锁定）、CMake + Unix Makefiles、`-j8` |
+| 编码/换行 | 8 个源码文件全部 `i/lf w/crlf`（仓库 blob LF、工作区 CRLF，与上游一致，无整文件行级 diff） |
+| 分支策略 | 每个 OP 一个 `opt/op-*` 分支 → 单 commit → 快进汇总到 `build-125-opt`；`out/pr/` 内含 16 个 `.patch` 与 `build-125-opt.bundle` |
+
+---
+
+## 2. 提交清单
+
+| # | Commit | 类型 | 内容 |
+| :--- | :--- | :--- | :--- |
+| 1 | `fca3aa2` | 固件 | msc: harden MSC callbacks against untrusted USB host input (**OP-001**) |
+| 2 | `63caa01` | 固件 | mtd: bound MTD operation retries on timeout (**OP-002**) |
+| 3 | `95f8133` | 固件 | gpmi: fix psense error-descriptor comparison for write/erase (**OP-003**) |
+| 4 | `8220f95` | 固件 | panic: stop writing into string literals in `VM_Unconscious` (**OP-004**) |
+| 5 | `4d75862` | 固件 | llapi: make slow-SWI queue drops observable and report failure to guest (**OP-005a**) |
+| 6 | `00ae3a3` | 文档 | docs(audit): phase 0–4 审计报告、OP 设计与 EMU-01 全链路记录 |
+| 7 | `ad75108` | 工程 | chore: ignore local `out/`、`build/` 与验证产物 |
+| 8 | `3201337` | 工具 | docs(audit): EMU-02 统一验证 harness（build/inject/run/assert/JSON） |
+| 9 | `4eccca0` | 设计 | docs: OP-006 阶段 3 设计与阶段 5 看板快照 |
+| 10 | `84c93da` | 固件 | vm: unify page-fault exit handling and make IRQ stalls observable (**OP-006**) |
+| 11 | `77d66a3` | 文档 | docs: OP-006 实施记录、EMU-02 已知缺陷、看板更新 |
+| 12 | `ff9408e` | 固件 | obs: sample page-fault and queue counters from the battery monitor (**OP-006b**) |
+| 13 | `ef16a92` | 文档 | docs: EMU-02 build 模式修复与 OP-006b 采样通道 |
+| 14 | `e66ab9a` | 工具 | docs: EMU-03 图形/按键验证链（QMP screendump + 输入注入） |
+| 15 | `8884ab5` | 固件 | vm: drop unused `g_pagefault_stuck_cnt` counter（评审清理，−1 行） |
+| 16 | `03bde63` | 文档 | docs: OP-006 D4 最终落点记录 |
+| 17 | *(本 commit)* | 文档 | docs: PR package for build-125-opt (review-ready)——本文件 + 看板状态更新 |
+
+> 合并建议：第 1–6 个 commit 为行为修复，7–8、13–14、16–17 为工具/文档，均在 `out/` 有可复现证据；若上游只想要最小修复集，可只 cherry-pick `fca3aa2 63caa01 95f8133 8220f95 4d75862 84c93da ff9408e 8884ab5`（8 个源码 commit）。
+
+---
+
+## 3. 逐项修复（缺陷 → 修法 → 证据 → 行为变化 → 回滚）
+
+> 逐条缺陷的源码行号与补丁草案见对应设计文档 §2/§3（行号以 `af62335` 基线标注）；本节只给结论与验收证据。
+
+### 3.1 OP-001 — MSC 回调对不可信 USB 主机输入的边界加固
+- **缺陷**：INQUIRY 的 11 B vendor 串拷入 `vendor_id[8]`（越界写 3 B）；`MscSetCmd` 无条件从源读 32 B（读字符串字面量越界）；LBA40 写路径 `bufsize-1`、`strlen(...)-1` 在 `bufsize==0`/首字节 0 时按 `uint32_t` 回绕成 `0xFFFFFFFF` 越界写；`binBuf` 写无上界（lba=167、bufsize=2048 时越过 32 KiB 缓冲区 1,536 B）；cluster3 读缺 `binBuf == NULL` 判空；case40 读忽略 `offset`；`FTL_*`/`MTD_*` 返回码被丢弃且恒 `return bufsize`（向主机谎报成功）。另修 SCSI `resplen` 为 `uint16_t` 导致 `-1` 变 65535 的失败态丢失。
+- **修法**：`sizeof(...)−1` 拷贝（依赖 TinyUSB 调用前空格预填）；`MscSetCmd` 改长度受限手写循环并 `const` 化；LBA40 读按 `offset` 分片、写拒绝 `bufsize==0`/`offset!=0` 并规整 `\r\n`；cluster3 读写加 `NULL` + `off+bufsize > CDC_BINMODE_BUFSIZE` 双判（宏上移至 `SystemConfig.h`）；SYS_DATA 读写检查 FTL/MTD 返回码（RAW 读 `<0` 失败、`1`=空页正常）；`resplen` 改 `int32_t` 并对截断加显式转换。
+- **验收**：clean build 0 error/9 warning；EMU-02 全链路 PASS（USB 回调在启动早期即被枚举路径覆盖）；**真机 USB 枚举与主机端边界用例待验证**（§7）。
+- **行为变化**：主机侧读写失败现在返回 `-1` → TinyUSB 置 CSW FAILED/STALL（原为静默成功）；`INQUIRY` 的 vendor/product/rev 以空格填充至定长（USB 规范要求 ASCII 填充，非 0 填充）。
+- **回滚**：`git revert fca3aa2`（3 files，+74/−41）。
+
+### 3.2 OP-002 — MTD 超时重试计数死循环
+- **缺陷**：`mtd_up.c` 超时分支 `if(retry_cnt) { goto retry; retry_cnt--; }` —— **递减位于 `goto` 之后**，`retry_cnt` 恒为 5 → 单次 NAND 操作失败可无限重发（硬件看门狗失效即永久挂起）；且重发前不清 GPMI 完成/错误中断挂起位。
+- **修法**：递减移到 `goto` 之前并将 `retry_cnt` 由 5 改为 **1（最多 2 次尝试）**；重试与最终失败前均先关 `HW_IRQ_GPMI`/`HW_IRQ_GPMI_DMA`、清 `APBH_CTRL1` 的 CH4 CMDCMPLT/AHB_ERROR 挂起位再重新使能（D2-A）；新增 `g_mtd_timeout_cnt` 并在 `printTaskList` 输出。
+- **验收**：TEMP 注入（`pdMS_TO_TICKS(1)` + 屏蔽 READ DMA）实测每 op 恒 `MTD Waiting Timeout! 1`→`! 0` 两条，无 panic、系统继续运行（原实现会无限重发）；TEMP 已还原（`TEMP` 标记 0）。
+- **回滚**：`git revert 63caa01`（2 files，+27/−2）。
+
+### 3.3 OP-003 — GPMI 写/擦完成判定比较错链
+- **缺陷**：`portMTD_DMA_ISR()` 中 WRITE 与 ERASE 分支拿 **读链** 错误描述符 `&chains_read[8]` 与完成指针比较（写/擦错误链尾实为 `chains_write[10]` / `chains_erase[8]`），错误分支永不命中 → 一律走 `MTD_upOpaFin(0)`：**psense 失败被报成功**。COPY 的写相位同样错比。
+- **修法**：3 处常量替换为正确链尾（`&chains_write[10]`×2、`&chains_erase[8]`）；失败码保持既有 `1`，COPY 写相位保留 `0x0E0E0E0E`；读链行为不变。
+- **验收**：正常路径 EMU-02 冒烟 `psense compare ERROR` 0（无误报）；**真机/EMU 的 psense 失败注入待验证**（§7）。
+- **回滚**：`git revert 95f8133`（1 file，3+/3−）。
+
+### 3.4 OP-004 — `VM_Unconscious` 向字符串字面量 `strcat`
+- **缺陷**：panic 路径 `DisplayPutStr(240 - 8*strlen(res), 5, strcat(res, " "), ...)` 对传入的 `.rodata` 字面量做 `strcat` 写操作（8 个调用点全部传字面量）→ 只读段写：可能触发二次 fault、破坏相邻常量，且 panic 现场不可信。
+- **修法**：形参改 `const char *`；组串改本地 `char msg[24]`（`strlen` 截断到 `sizeof(msg)-2`、`memcpy`、补空格+0）；x 坐标用有符号钳位 `int32_t x = 240 - 8*(int32_t)(n+1); if (x < 0) x = 0;`；`sprintf` 寄存器 dump 路径不变。3 个文件的原型同步。
+- **验收**：clean build 0 error/9 warning；EMU-02 全链路 PASS；panic 面板视觉回归**待 EMU-03 截图/真机**（§7）。
+- **回滚**：`git revert 8220f95`（3 files，+17/−4）。
+
+### 3.5 OP-005a — 慢速 SWI 队满静默丢
+- **缺陷**：`arm_vector_swi` 慢速路径 `xQueueSendFromISR(LLAPI_Queue, ...)` 返回值未检查且 case 落穿到 `default: vTaskSwitchContext()`；队满（深度 8）时调用被**静默丢弃**，guest 收到的 R0 是陈旧值，重启后型故障（如显示 flush 丢失）不可观测。
+- **修法**：检查 `!= pdTRUE` → `g_llapi_drop_cnt++` 且 `*pRet = (uint32_t)-1` 明确告知 guest；`llapi.c` 新增 `g_llapi_drop_cnt`/`g_llapi_queue_max`（`volatile`，ISR 写/task 读）并在接收后用 `uxQueueMessagesWaiting` 采样深度；`printTaskList` 输出 `SWI Queue MaxDepth/Drops`；`llapi.h` 契约扩展留 005b（本次不改 ABI）。
+- **验收**：FreeRTOS 语义已核对（`queue.c` 成功 `pdPASS`、满队 `errQUEUE_FULL`）；正常路径零回归（EMU-02 PASS）；**队满注入未完成**（PowerShell 转义问题，§7）。
+- **回滚**：`git revert 4d75862`（3 files，+19/−1）。
+
+### 3.6 OP-006 + OP-006b — 缺页标志出口统一收口（8 个出口）
+- **缺陷**：`g_vm_in_pagefault` 置位后，**8 个**出口中只有 5 处成功路径清零；E1（DFLPT 重载命中 resume）、E4/E6/E7（静默 printf/VM_ERR）等残留标志 → 虚拟中断/LLIRQ 路径永久停摆（guest 假死）；ISR 队满丢帧同样不复位；标志为普通 `bool`，跨 ISR/task 无 `volatile`。
+- **修法**：新增 `pagefault_end()`/`pagefault_fail()` 两个内联收口（计数+panic+清标志），替换 5 处手写清零；E1 补清零；E2/E3/E5 改走 `pagefault_fail`；E4/E6/E7 由静默改为 panic（`"Unknown Map Part."`/`"VRAM Cache Miss."`/`"Unknown Task Fault Reason."`）；`vectors.c` DAB/PAB 两处队满 → `g_pagefault_drop_cnt++` + 复位标志；标志与计数 `volatile` 化；新增 `PageFault Entries/Panics/Drops` 三个输出（OP-006b 挪到每 3 s 必跑的 `vBatteryMon` 周期块 → `PF Stats:` 行，24 次/120 s，确定性可采样）。
+- **验收**：A/B（新 vs 基线 `3201337`）串口行数 95 vs 93、标记全等 → 非回归；TEMP 注入（`LLIRQ_task` 内置位标志）100 s 复现"虚拟中断停摆"且 loader 侧 `PageFault Entries:554 / Panics:0 / Drops:0`，还原后签名恢复；EMU-02 `PF Stats` 实测 `E:0→573`、`Queue Stats: SWI MaxDepth:0 Drops:0 IO_Timeouts:0`。
+- **回滚**：`git revert 84c93da ff9408e 8884ab5`（后者为 −1 行清理）。
+
+---
+
+## 4. 验证矩阵
+
+| 场景 | 手段 | 结果 | 证据 |
+| :--- | :--- | :--- | :--- |
+| 编译门禁 | 删 `build/` 后 clean build（`emu02.ps1` build 模式） | **0 error / 9 warning**（=基线 9），12 s | `out/emu02/runs/pr-validate-final/build.log` |
+| 全链路启动 | EMU-01：本 PR `rom.bin` + 本 PR `ExistOS.sys` 注入 NAND 页 1984，120 s | A/B/C 三组均到 guest 状态；PR 组串口 318 行、`STATUS`×6、panic/timeout/psense 全 0 | `audit/04-emu01-fullchain.md`、`out/phase4/emu01/` |
+| 统一回归门禁 | EMU-02 `-Tag pr-validate-final`（120 s，干净构建） | **PASS**：Booting 2 / SystemBooting 1 / STATUS 1 / VMEnable 1；panic·timeout·psense·noSystem·interrupted = 0；串口 102 行、`git_dirty=false` | `out/emu02/runs/pr-validate-final/result.json` |
+| 观测通道 | EMU-02 `-Tag op006b-counters`（120 s） | 369 行；`PF Stats` 24 采样（`E:0→573`）、`Queue Stats` 24 采样、Info 块 2 次 | `out/emu02/runs/op006b-counters/` |
+| 图形/按键链 | EMU-03 `emu03-verify` / `emu03-f2c`（QMP screendump + input） | 4 帧（3 不同）显示未格式化提示；按 F2 后 5 帧全不同、进入 KhiCAS 桌面（`00:01:57`、`APP/CONS/FILE/CONF`） | `audit/06-emu03-graphics-keys.md`、`out/emu03/runs/` |
+| 机制注入 A/B | OP-002 超时注入；OP-006 标志残留注入 | 均复现目标机制，还原后签名/产物恢复（`TEMP`=0） | `audit/03-design-OP-002.md` §11、`03-design-OP-006.md` §11.5 |
+
+**注入镜像指纹**（本轮门禁）：`flash-injected.bin` SHA256 `A2F060CF32302BAF9669954777AF5AA5477405B10BA7C0CC386D6A2C67D47C7C`；`ExistOS.sys` SHA256 `64064A4058398A789B38BCB543CC52F18FCAF374952D4DB488AA257F8E154FCF`；注入偏移 4,063,232（页 1984），回读魔数 `EF E0 5A EF DE AF CD FE`。
+
+---
+
+## 5. 行为变化（合并前须知）
+
+1. **MSC/USB**：主机读/写失败现在返回失败（STALL/CSW FAILED），不再"静默成功"；非法 `bufsize`/`offset`/越界 LBA 明确拒绝。对正常 U 盘挂载无影响。
+2. **NAND**：单次操作最多 2 次尝试（原为无限）；超时最终返回 `0x0E0E0E0E` 失败码，上层 FTL 会据此报错而非挂死。
+3. **NAND 错误可见性**：写/擦 psense 失败现在如实上报（原来恒成功）——**这是本次最可能暴露既有坏块的改动**，真实硬件上可能首次出现写失败日志，属预期（此前被吞）。
+4. **慢速 SWI**：队满时 guest 收到 `-1`（原为静默丢+陈旧 R0）。上层若未检查返回值，行为等价于"调用失败"；已按设计仅改可见性，不改契约/队列深度。
+5. **虚拟内存**：E4/E6/E7 由"静默继续"改为 panic（Designer 可选择 D2 回退为仅计数——见 `03-design-OP-006.md` 决策点）；`g_vm_in_pagefault` 变 `volatile`；新增 3 个计数器输出（`PF Stats` 行，不影响正常日志解析）。
+6. **panic 文案**：`VM_Unconscious` 组串方式变化（输出格式不变：`[TAG] ` 前缀 + 空格），x 坐标钳位到 ≥0。
+7. **镜像体积**：`rom.bin` +748 B、`OSLoader.sb` +736 B、`ExistOS.sys` 0 B；`rom.elf` **bss −748 B**（静态 RAM 仍余 ~40.8 KiB）。`System/` 二进制零改动。
+
+---
+
+## 6. 评审关注点（建议按序看）
+
+| # | 位置 | 关注点 |
+| :--- | :--- | :--- |
+| 1 | `OSLoader/vectors.c` DAB/PAB 两处 | ISR 内 `g_pagefault_drop_cnt++` 与 `g_vm_in_pagefault=false` 的可见性/顺序；`volatile` 是否足够（单核 ARM926，无 SMP）；`SwitchContext` 局部变量正确性 |
+| 2 | `OSLoader/VmMgr/vmMgr.c` `pagefault_fail()` | 从 task 上下文调用 `VM_Unconscious`（内部会挂起 LLIRQ/LLAPI 并 `LLIRQ_enable(false)`）路径是否与既有 E2/E3/E5 一致；计数是否会重复（fail 后再走 end） |
+| 3 | `OSLoader/HAL/mtd_up.c` 超时分支 | `BF_CLR(APBH_CTRL1, CH4_CMDCMPLT_IRQ/CH4_AHB_ERROR_IRQ)` 位定义与 `regsapbh.h` 一致性；关/开 IRQ 顺序与重发操作的时序窗口 |
+| 4 | `OSLoader/msc_disk.c` 主机输入路径 | `(lba-104)*512 + bufsize` 上界、`bufsize==0`、`offset!=0`、`strlen` 回绕；`resplen int32_t` 与 TinyUSB `tud_msc_scsi_cb` 契约（负值=失败） |
+| 5 | `OSLoader/drivers/stmp_gpmi.c` ISR | 3 处链尾常量与链构造（`chains_write[10]`、`chains_erase[8]`）是否一一对应；`CopyECCResult` 语义未改 |
+| 6 | `OSLoader/LowLevelAPI/llapi.c` | `volatile` 计数与 `uxQueueMessagesWaiting` 采样点（receive 后）不改变调度；`pRet` 在 ISR 置 `-1` 与 task 侧写回顺序 |
+| 7 | `OSLoader/start.c` CDC 命令路径 | `RESETDBUF`/`PING` 语义未变；`MscSetCmd` `const` 化与 `binBuf` 判空位置 |
+| 8 | 编码/换行 | 8 个文件 `i/lf w/crlf`，无整文件行级 diff；建议合并后复查 `git ls-files --eol` |
+
+---
+
+## 7. 未覆盖 / 需真机或后续专项验证
+
+| 项 | 现状 | 建议 |
+| :--- | :--- | :--- |
+| OP-001 真机 USB MSC | EMU 不模拟 USB 主机控制器，仅验证不崩溃 | 真机枚举 + `INQUIRY` 检查 + LBA40/边界模糊用例 |
+| OP-001 RAW 分支 | `RAW_FLASH_ACCESS` 默认关闭，仅编译验证 | 打开后跑一次读路径冒烟 |
+| OP-002 真机 NAND 超时 | EMU 注入已复现 | 真机人为超时（如降频/坏块）观察重试上限 |
+| OP-003 真机 psense 失败 | EMU ECC 模型恒无错 | 真机坏块注入，确认失败码 `1` 上报且无挂死 |
+| OP-004 panic 面板 | EMU-03 已具备截图能力，尚未专门触发 panic | 用 EMU-03 触发 UND/DAB 并截图核对文案 |
+| OP-005a 队满注入 | 脚本注入未完成（PowerShell 转义） | 降 `LLAPI_Queue` 深度或压 API 调用频率做 TEMP 注入 |
+| OP-006 计数下限 | 计数器已可采样，未见非 0 panic/drop | 长时间压测（缺页风暴）观察 `P`/`D` 是否触发 |
+
+---
+
+## 8. 合并与回滚
+
+**合并**（推荐 fast-forward 或 `--no-ff`，**不要 squash**，以保留逐点可 revert 的粒度）：
+
+```bash
+git fetch upstream
+git checkout upstream/build-125
+git merge --no-ff build-125-opt \
+  -m "merge build-125-opt: audit-driven MSC/MTD/GPMI/panic/SWI/page-fault fixes"
+```
+
+**回滚**：逐点 revert 见 §3；整批回滚 `git revert --no-commit af62335..HEAD` 或直接回到 `af62335`。
+
+**离线物料**（`D:\github\HP39GLL\out\pr\`）：
+- `patches/`：17 个 `.patch`（`git format-patch af62335..HEAD`，按序可 `git am`）
+- `build-125-opt.bundle`（≈294 KB；`af62335..build-125-opt`，需本地已有 `af62335`）
+- `evidence/`：`emu02-pr-validate.json`、`emu02-op006b-counters.json`、`emu03-emu03-verify.json`、`emu03-emu03-f2c.json`
+- `PR.md`：本文件副本
+
+---
+
+## 9. 文档索引
+
+| 文档 | 内容 |
+| :--- | :--- |
+| `audit/00-baseline.md` | 构建/运行/模拟器基线（工具链、产物大小、EmuGII 版本） |
+| `audit/02-summary.md` | 阶段 2 总表：44 条 OP 排序、Top10、模块风险汇总 |
+| `audit/03-design-OP-001/002/003/004/005a/006.md` | 6 个单点设计（缺陷证据、补丁草案、A/B、回滚）+ §11 实施记录 |
+| `audit/04-emu01-fullchain.md` | EMU-01：镜像注入全链路（偏移、SHA256、三组对照） |
+| `audit/05-emu02-harness.md` | EMU-02：统一验证入口（参数、JSON、已知缺陷 §7-7） |
+| `audit/06-emu03-graphics-keys.md` | EMU-03：QMP 截图 + 按键/点击注入（V1–V5 待办） |
+| `audit/TASKS.md` | 动态看板：阶段门、决策点、commit/实测记录 |
+| `audit/coverage.md`、`audit/modules/*.md` | 阶段 0–2 覆盖与六个模块的完整审计结论 |
