@@ -172,13 +172,17 @@ public:
     void draw_char_GBK16(uint32_t x0, uint32_t y0, uint16_t c, uint8_t fg, int16_t bg) {
         extern uint32_t fonts_hzk_start;
         extern uint32_t fonts_hzk_end;
-        int lv = (c & 0xFF) - 0xa1;
-        int hv = (c >> 8) - 0xa1;
-        uint32_t offset = (uint32_t)(94 * hv + lv) * 32;
-        uint8_t *font_data = (uint8_t *)(((uint32_t)&fonts_hzk_start) + offset);
-        if ((uint32_t)font_data > (uint32_t)&fonts_hzk_end) {
+        int lv = (int)(c & 0xFF) - 0xA1;
+        int hv = (int)(c >> 8) - 0xA1;
+        if ((lv < 0) || (lv >= 94) || (hv < 0) || (hv >= 94)) {
             return;
         }
+        uint32_t offset = (uint32_t)(94 * hv + lv) * 32;
+        uint32_t font_size = (uint32_t)&fonts_hzk_end - (uint32_t)&fonts_hzk_start;
+        if (offset + 32 > font_size) {
+            return;
+        }
+        uint8_t *font_data = (uint8_t *)(((uint32_t)&fonts_hzk_start) + offset);
 
         int x = x0, y = y0;
 
@@ -218,9 +222,18 @@ public:
 
         char buffer[256];
 
+        if (format == NULL) {
+            return 0;
+        }
+
         va_start(aptr, format);
-        ret = vsprintf(buffer, format, aptr);
+        ret = vsnprintf(buffer, sizeof(buffer), format, aptr);
         va_end(aptr);
+
+        if (ret < 0) {
+            return 0;
+        }
+        buffer[sizeof(buffer) - 1] = 0;
 
         for (int i = 0, x = x0; (i < sizeof(buffer)) && (buffer[i]); i++) {
             if (buffer[i] < 0x80) {
@@ -230,7 +243,11 @@ public:
                     break;
                 }
             } else {
-                draw_char_GBK16(x, y0, buffer[i + 1] | (buffer[i] << 8), fg, bg);
+                if (buffer[i + 1] == 0) {
+                    i++;
+                    continue;
+                }
+                draw_char_GBK16(x, y0, (uint16_t)((uint8_t)buffer[i + 1] | ((uint16_t)(uint8_t)buffer[i] << 8)), fg, bg);
                 x += 16;
                 if (x > disp_w) {
                     break;
@@ -423,8 +440,11 @@ public:
         this->disp = disp;
         memset(this->funcKey, 0, sizeof(this->funcKey));
         if (title) {
-            this->title = (char *)pvPortMalloc(strlen(title));
-            strcpy(this->title, title);
+            size_t title_len = strlen(title) + 1;
+            this->title = (char *)pvPortMalloc(title_len);
+            if (this->title != NULL) {
+                memcpy(this->title, title, title_len);
+            }
             this->content_x0 = x0 + 1;
             this->content_y0 = y0 + WIN_DEFAULT_FONTSIZE - 3;
             this->content_width = w - 1;
@@ -440,8 +460,11 @@ public:
     };
 
     void refreshTitle() {
+        if (this->title == NULL) {
+            return;
+        }
         disp->draw_box(x0 + 1, y0, x0 + width, y0 + WIN_DEFAULT_FONTSIZE - 3, WIN_DEFAULT_BORDER_COLOR, WIN_DEFAULT_TITLE_BG_COLOR);
-        disp->draw_printf(x0 + 1, y0, WIN_DEFAULT_FONTSIZE, WIN_DEFAULT_TITLE_FONT_COLOR, WIN_DEFAULT_TITLE_BG_COLOR, this->title);
+        disp->draw_printf(x0 + 1, y0, WIN_DEFAULT_FONTSIZE, WIN_DEFAULT_TITLE_FONT_COLOR, WIN_DEFAULT_TITLE_BG_COLOR, "%s", this->title);
         // disp->draw_line(x0, WIN_DEFAULT_FONTSIZE, x0 + width, WIN_DEFAULT_FONTSIZE, WIN_DEFAULT_BORDER_COLOR);
     }
 
