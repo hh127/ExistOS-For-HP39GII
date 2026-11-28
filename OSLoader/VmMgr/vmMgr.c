@@ -133,7 +133,6 @@ uint32_t g_page_vram_fault_cnt = 0;
 uint32_t g_page_vrom_fault_cnt = 0;
 uint32_t g_pagefault_enter_cnt = 0;          /* OP-006: faults dequeued by vmMgr_task */
 uint32_t g_pagefault_panic_cnt = 0;          /* OP-006: exits that ended in VM_Unconscious */
-uint32_t g_pagefault_stuck_cnt = 0;          /* OP-006: expected 0; TEMP-injection regression hook */
 volatile uint32_t g_pagefault_drop_cnt = 0;  /* OP-006: ISR queue-full drops (written from ISR) */
 
 extern volatile bool g_vm_in_pagefault;
