@@ -375,3 +375,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\github\HP39GLL\out\emu02\
 - 回滚：`git revert 84c93da`（单 commit、4 文件，无持久化/配置/链接脚本影响）。
 - 遗留待验证：V1（E1 触发频率）、V2（队满概率/fault storm）、V3（多任务并发 `bool` 语义）、V5（`VM_Unconscious` 是否返回）、§11.3 的计数器采样限制。
 - 顺带发现（工具链，非本 OP）：EMU-02 `build` 模式在 PS 5.1 下会把 cmake 的 gcc stderr 首行当 `NativeCommandError`，配合 `$ErrorActionPreference='Stop'` 产生假失败（产物其实已生成）；已记入 `audit/05-emu02-harness.md`，本次用「手工 clean build + `-SkipBuild`」绕行。
+
+### 11.6 计数器采样通道（OP-006b follow-up，2026-11-28）
+
+**动机**：§11.3 暴露的观测限制——`printTaskList()`（`vTask1`，"Status Print"，`start.c:133-145`）在 guest 满载的 EMU-02 窗口内**不稳定被调度**（同一镜像多次运行：95/103 行无 `OS Loader Info`，偶发 237/369 行才有），使新增计数器无法作为确定性门禁。
+
+**补丁**：`OSLoader/start.c` +3 行（**commit `ff9408e`** `obs: sample page-fault and queue counters from the battery monitor (OP-006b)`，1 file +3/−0）：
+- `start.c:73` 追加 `extern uint32_t g_mtd_timeout_cnt;`（与既有 `start.c:66-72` extern 块同处）。
+- `start.c` `vBatteryMon()` 周期打印块（`if (t % 3 == 0)`，`start.c:915-935`）在 `Power Speed` 之后追加两行：
+  - `PF Stats: E:<entries> P:<panics> D:<drops>`
+  - `Queue Stats: SWI MaxDepth:<n> Drops:<n> IO_Timeouts:<n>`
+- 理由：`vBatteryMon` 与 `vTask1` 同优先级（`configMAX_PRIORITIES - 1`，`start.c:1051`）但**每 3 秒必打印 Batt/VDDIO/VDD5V/CoreTemp**，在既有全部 EMU-02/EMU-01 运行中 100% 出现 → 作为采样通道可靠。
+
+**门禁与实测**：
+- clean build：`cfg=0 build=0`，**0 error / 9 warning**（同基线），7 s；`rom.bin` 93,580 → **93,760 B（+180）**、`OSLoader.sb` 93,984 B、`ExistOS.sys` 5,274,932 B 不变。
+- EMU-02 带 build 模式（build 段修复后）`-Seconds 120 -Tag op006b-counters`：**PASS**、串口 **369 行**、`Booting...`2 / `System Booting...`1 / `SYSTEM STATUS`6 / VMEnable 1、panic·timeout·psense 全 0；`PF Stats` 采样 **24 次**、`Queue Stats` 24 次、`OS Loader Info` 2 次。
+- 计数一致性：`PF Stats` 从 `E:0` 递增到 `E:573`（guest 启动后首次采到 573，与同期 `OS Loader Info` 的 `PageFault Entries:573` 一致），`P:0`、`D:0` → 正常路径无 panic/drop。
+- 证据：`out/emu02/runs/op006b-counters/{serial.log,result.json}`、`out/phase4/build-op006b-clean.log`。
+
+**回滚**：`git revert ff9408e`（单 commit、单文件 3 行，纯观测输出，无行为语义）。

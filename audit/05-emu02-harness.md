@@ -54,6 +54,8 @@ powershell ... -SkipBuild -Seconds 120 `
 | :--- | :--- | :--- | --: | :--- | :--- |
 | 仅运行时 | `-SkipBuild -Seconds 90 -Tag selftest-op005a` | 跳过 | 95 行 | Booting 2 / SystemBooting 1 / STATUS 1 / VMEnable 1；panic·timeout·psense 全 0 | **PASS**（exit 0） |
 | 含构建 | `-Seconds 90 -Tag selftest-withbuild` | 13 s，0 error / 0 warning（增量） | 89 行 | 同上 | **PASS**（exit 0） |
+| 含构建（build 段修复后复测） | `-Seconds 90 -Tag op006-buildfix` | 6 s，0 error / 0 warning（增量；`build.ok=true`、`errors=0`） | 237 行 | 同上 + `OS Loader Info` 1 次 | **PASS**（exit 0） |
+| 含构建 + 计数器采样（HEAD `ff9408e`） | `-Seconds 120 -Tag op006b-counters` | 4 s，0 error / 0 warning | 369 行 | Booting 2 / SystemBooting 1 / STATUS 6 / VMEnable 1；panic·timeout·psense 全 0；`PF Stats` 24 次、`Queue Stats` 24 次、`OS Loader Info` 2 次 | **PASS**（exit 0） |
 
 两次产物分别在 `out/emu02/runs/selftest-op005a/` 与 `out/emu02/runs/selftest-withbuild/`。
 
@@ -71,7 +73,7 @@ powershell ... -SkipBuild -Seconds 120 `
 4. `ExistOS.sys` 的 SHA256 在两次构建间不同（尺寸恒为 5,274,932 B），疑为构建时间戳/签名随机量，**待验证**；因此 `sys_sha256` 只作该次运行的身份记录，不作构建可复现指纹。
 5. 90 s 可稳定到 `SYSTEM STATUS` ≥1；若需要更完整的 guest 任务统计（IDLE/UICore 行、ZRAM 水位等），使用 `-Seconds 120`。
 6. `result.json` 中 `run.exit_code` 为 `null` 表示进程被脚本主动 kill（预期行为，非失败）。
-7. **（2026-11-28 实测）带 build 模式在 Windows PowerShell 5.1 下会假失败**：`emu02.ps1` 用 `& $cmake --build ... *>> $buildLog | Out-Null`，全局 `$ErrorActionPreference='Stop'` 会把 gcc 写到 stderr 的首行（如 `In file included from .../khicas/poly.h:27,`）转成 `NativeCommandError` 并 `throw`，脚本报 `build.ok=false`、exit=1，**但构建产物其实已经生成**。当前绕行：先手工 clean build，再 `-SkipBuild`。修复方向（待做）：build 段改用 `Start-Process -Wait -RedirectStandardError/-RedirectStandardOutput`，或局部 `$ErrorActionPreference='Continue'`，成败以产物存在性 + 日志中 `error:` 计数判定。
+7. **（2026-11-28 已修复）带 build 模式的假失败**：原实现 `& $cmake --build ... *>> $buildLog | Out-Null` 在 PS5.1 + 全局 `$ErrorActionPreference='Stop'` 下会把 gcc 写到 stderr 的首行（如 `In file included from .../khicas/poly.h:27,`）转成 `NativeCommandError` 并 `throw`，脚本报 `build.ok=false`、exit=1，**但构建产物其实已经生成**。现改为 `System.Diagnostics.Process` 直读 `StandardOutput/StandardError` 后写日志（完全不经过 PowerShell 原生管道），成败判定 = `exit code == 0` **且** 日志 `error:` 计数为 0 **且** `build/OSLoader/rom.bin`、`build/System/ExistOS.sys` 均存在。自测见 §5 第 3 行。
 
 ## 8. 回滚
 

@@ -7,11 +7,12 @@
 
 ## 当前状态
 
-- **当前分支 / Commit**：`opt/op-006-pagefault-exit` / `84c93da`（父链 `4eccca0` docs → `3201337` 集成分支；`tag build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动）
-- **当前所处阶段**：**阶段 5 第 1 点 OP-006 已实施完成（2026-11-28），待阶段 4→5 门（用户验收）**；阶段 4 的 5 个优化点已全部完成并合并
-- **当前进行项**：OP-006 缺页标志出口收口已提交（4 文件 +53/−19）：8 个出口统一收口、E4/E6/E7 静默出口 panic 化、ISR 队满计数+清标志、`volatile` 同步、新增 `PageFault Entries/Panics/Drops` 计数输出
-- **当前阻塞 / 待用户确认**：阶段 4→5 门——验收 OP-006（clean build 0 error/9 warning、EMU-02 A/B PASS、TEMP 机制注入）并决定下一步（合并 6 个 `opt/op-*` / 继续 EMU-03 图形链 / OP-006 真机待验证项）
-- **下一步动作**：用户验收 → 合并分支或继续阶段 5 下一点（候选：OP-002/OP-003 真机注入、EMU-03；OP-007 需先回收 SRAM）
+- **当前分支 / Commit**：`build-125-opt` / `ff9408e`（集成分支，已包含阶段 4 的 5 个 OP + OP-006 + OP-006b；`tag build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动）
+- **当前所处阶段**：**阶段 5 第 1 点 OP-006 已实施完成（2026-11-28），OP-006b 观测通道已完成，待阶段 4→5 门（用户验收）**
+- **合并记录（2026-11-28 步骤①）**：`build-125-opt` 由 `4eccca0` 快进至 `ff9408e`；6 个 `opt/op-*` 中 **5 个审计分支**（op-001 / op-002-003 / op-004 / op-005a / op-006）均已是祖先并包含；**`opt/from-build125`（tip `03be4ba`，早期 devkit/perf-boot 实验，含 `devkit/setup-*.ps1` 等 43 文件差异）与本审计无关，未并入**
+- **当前进行项**：步骤② 已完成——`out/emu02/emu02.ps1` build 段改为 Process 直读（带 build 模式自测 PASS），并以 `ff9408e` 增加 `PF Stats`/`Queue Stats` 确定性采样行（EMU-02 120 s：369 行、采样 24 次、panic·drop 全 0）
+- **当前阻塞 / 待用户确认**：阶段 4→5 门——验收 OP-006 与 OP-006b 后决定步骤③方向（继续阶段 5 下一 OP / EMU-03 图形按键链 / 合并回上游）
+- **下一步动作**：步骤③——按用户指示继续阶段 5 下一点（候选：EMU-03 或 `OP-002/OP-003` 真机注入；`OP-007` 需先回收 SRAM）
 - **阶段 1 进度**：**T1 139/139（100%）、T2 356/356（100%）**；六批模块报告全部完成（`osloader-core.md`/`osloader-drivers.md`/`system-kernel.md`/`system-graphics.md`/`system-fs-apps.md`/`build-and-emu.md`）
 
 ---
