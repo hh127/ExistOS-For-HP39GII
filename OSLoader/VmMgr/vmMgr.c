@@ -131,8 +131,13 @@ extern TaskHandle_t upSystem;
 extern bool upSystemInException;
 uint32_t g_page_vram_fault_cnt = 0;
 uint32_t g_page_vrom_fault_cnt = 0;
+uint32_t g_pagefault_enter_cnt = 0;          /* OP-006: faults dequeued by vmMgr_task */
+uint32_t g_pagefault_panic_cnt = 0;          /* OP-006: exits that ended in VM_Unconscious */
+uint32_t g_pagefault_stuck_cnt = 0;          /* OP-006: expected 0; TEMP-injection regression hook */
+volatile uint32_t g_pagefault_drop_cnt = 0;  /* OP-006: ISR queue-full drops (written from ISR) */
 
-extern bool g_vm_in_pagefault;
+extern volatile bool g_vm_in_pagefault;
+extern volatile uint32_t g_pagefault_drop_cnt;
 
 //tlsf_t tlsf_pool;
 
@@ -197,6 +202,18 @@ static void taskAccessFaultAddr(pageFaultInfo_t *info, char *res) {
         break;
     }
     // cdmp_dump_layout();
+}
+
+/* OP-006: single exit point for the page-fault critical section. */
+static inline void pagefault_end(void) {
+    g_vm_in_pagefault = false;
+}
+
+/* OP-006: unrecoverable fault -> count it, panic, then release the IRQ path. */
+static inline void pagefault_fail(pageFaultInfo_t *info, char *res) {
+    g_pagefault_panic_cnt++;
+    taskAccessFaultAddr(info, res);
+    g_vm_in_pagefault = false;
 }
 
 extern volatile uint32_t swapping;
@@ -676,6 +693,7 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
     for (;;) {
         while (xQueueReceive(PageFaultQueue, &currentFault, portMAX_DELAY) == pdTRUE) {
             vTaskSuspend(currentFault.FaultTask);
+            g_pagefault_enter_cnt++;
 
             VM_INFO("PAGE FAULT TASK [%s]. access %08x, FSR:%08x\n",
                     pcTaskGetName(currentFault.FaultTask), currentFault.FaultMemAddr, currentFault.FSR);
@@ -683,12 +701,13 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
 #if USE_HARDWARE_DFLPT
             if (reload_DFLPT_seg(currentFault.FaultMemAddr >> 20) == 2) {
                 vTaskResume(currentFault.FaultTask);
+                pagefault_end();
                 continue;
             }
 #endif
 
             if (vmMgr_CheckAddrVaild(currentFault.FaultMemAddr) == false) {
-                taskAccessFaultAddr(&currentFault, "Area is not mapped.");
+                pagefault_fail(&currentFault, "Area is not mapped.");
                 if (currentFault.FSR == FSR_DATA_ACCESS_UNMAP_PAB) {
                     printf("PAB\n");
                 }
@@ -733,7 +752,7 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
                         mmu_invalidate_tlb();
                         // LL_CheckIRQAndTrap();
                         vTaskResume(currentFault.FaultTask);
-                        g_vm_in_pagefault = false;
+                        pagefault_end();
                         break;
 
                     case MAP_PART_FTL: {
@@ -743,12 +762,12 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
                         if(ret == -2)
                         {
                             currentFault.FSR = FSR_ZRAM_OOM;
-                            taskAccessFaultAddr(&currentFault, "ZRAM OUT OF MEMORY");
+                            pagefault_fail(&currentFault, "ZRAM OUT OF MEMORY");
                             break;
                         }else if(ret == -3)
                         {
                             currentFault.FSR = FSR_SWAP_NOTENABLE;
-                            taskAccessFaultAddr(&currentFault, "SWAP NOT ENABLE");
+                            pagefault_fail(&currentFault, "SWAP NOT ENABLE");
                             break;
                         }
                         if (CachePageVRAMCur->mapToVirtAddr) {
@@ -823,12 +842,12 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
                         mmu_invalidate_tlb();
                         // LL_CheckIRQAndTrap();
                         vTaskResume(currentFault.FaultTask);
-                        g_vm_in_pagefault = false;
+                        pagefault_end();
                         break;
 
                     } break;
                     default:
-                        printf("VMMGR: Unknown map!\n");
+                        pagefault_fail(&currentFault, "Unknown Map Part.");
                         break;
                     }
                     break;
@@ -915,14 +934,14 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
 
                         // LL_CheckIRQAndTrap();
                         vTaskResume(currentFault.FaultTask);
-                        g_vm_in_pagefault = false;
+                        pagefault_end();
                         break;
                     }
                     taskAccessFaultAddr(&currentFault, "Remap Failed.");
                     break;
 #endif
                 }
-                taskAccessFaultAddr(&currentFault, "Unknown Map.");
+                pagefault_fail(&currentFault, "Unknown Map.");
                 break;
             }
 
@@ -949,9 +968,9 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
                             // LL_CheckIRQAndTrap();
                             g_page_vram_fault_cnt++;
                             vTaskResume(currentFault.FaultTask);
-                            g_vm_in_pagefault = false;
+                            pagefault_end();
                         } else {
-                            printf("search_vram_cache_page_by_vaddr failed\n");
+                            pagefault_fail(&currentFault, "VRAM Cache Miss.");
                         }
 #else
 
@@ -976,7 +995,7 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
                             // LL_CheckIRQAndTrap();
                             g_page_vram_fault_cnt++;
                             vTaskResume(currentFault.FaultTask);
-                            g_vm_in_pagefault = false;
+                            pagefault_end();
                         }
 #endif
                     } else {
@@ -990,7 +1009,7 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
 
             } break;
             default:
-                VM_ERR("Unknown Task Fault Reason.\n");
+                pagefault_fail(&currentFault, "Unknown Task Fault Reason.");
                 break;
             }
             swapping = 0;
