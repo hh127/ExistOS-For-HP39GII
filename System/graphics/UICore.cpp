@@ -73,6 +73,19 @@ struct strNode {
     struct strNode *next;
 };
 
+#define UI_DIR_NAME_MAX (FF_LFN_BUF + 1)
+#define UI_PATH_MAX 2048
+
+static void ui_path_append(TCHAR *dst, size_t dstsz, const TCHAR *src) {
+    size_t d = strlen(dst);
+    size_t s = strlen(src);
+    if (d + s >= dstsz) {
+        s = dstsz - 1 - d;
+    }
+    memcpy(dst + d, src, s);
+    dst[d + s] = 0;
+}
+
 TCHAR *suffix;
 TCHAR *pathNow;
 TCHAR **dirItemNames;
@@ -522,7 +535,7 @@ void keyMsg(uint32_t key, int state) {
                         msgbox->setText("Please wait...");
                         drawPage(curPage);
 
-                        strcat(pathNow, dirItemNames[(*pageNow - 1) * 5 + *selectedItem - 1]);
+                        ui_path_append(pathNow, UI_PATH_MAX, dirItemNames[(*pageNow - 1) * 5 + *selectedItem - 1]);
 
                         // if (dirItemInfos[(*pageNow - 1) * 5 + *selectedItem - 1]) {
                         //     f_unlink(pathNow);
@@ -550,8 +563,30 @@ void keyMsg(uint32_t key, int state) {
                 selectedItem = (unsigned char *)malloc(sizeof(unsigned char)); // 1 to 5
 
                 pathList = (struct strNode *)malloc(sizeof(struct strNode)); // head node.
+                if ((suffix == NULL) || (filesCount == NULL) || (pageNow == NULL) || (pageAll == NULL) || (selectedItem == NULL) || (pathList == NULL)) {
+                    if (suffix) { free(suffix); }
+                    if (filesCount) { free(filesCount); }
+                    if (pageNow) { free(pageNow); }
+                    if (pageAll) { free(pageAll); }
+                    if (selectedItem) { free(selectedItem); }
+                    if (pathList) { free(pathList); }
+                    printf("VMM: UI alloc failed\n");
+                    break;
+                }
+
                 pathList->str = (TCHAR *)calloc(2, sizeof(TCHAR));
-                pathNow = (TCHAR *)calloc(2048, sizeof(TCHAR));
+                pathNow = (TCHAR *)calloc(UI_PATH_MAX, sizeof(TCHAR));
+                if ((pathList->str == NULL) || (pathNow == NULL)) {
+                    free(suffix);
+                    free(filesCount);
+                    free(pageNow);
+                    free(pageAll);
+                    free(selectedItem);
+                    if (pathList->str) { free(pathList->str); }
+                    free(pathList);
+                    printf("VMM: UI alloc failed\n");
+                    break;
+                }
                 pathList->next = nullptr;
                 pathList->prev = nullptr;
                 pathList_firstNode = pathList; // record head node.
@@ -571,8 +606,29 @@ void keyMsg(uint32_t key, int state) {
 
                         dirItemNames = (TCHAR **)calloc(*filesCount, sizeof(TCHAR *));
                         dirItemInfos = (bool *)calloc(*filesCount, sizeof(bool));
-                        for (int i = 0; i < *filesCount; i++) {
-                            dirItemNames[i] = (TCHAR *)calloc(255, sizeof(TCHAR));
+                        if ((dirItemNames == NULL) || (dirItemInfos == NULL)) {
+                            if (dirItemNames) { free(dirItemNames); }
+                            if (dirItemInfos) { free(dirItemInfos); }
+                            dirItemNames = NULL;
+                            dirItemInfos = NULL;
+                            printf("VMM: UI alloc failed\n");
+                            break;
+                        }
+                        int ui_i = 0;
+                        for (ui_i = 0; ui_i < *filesCount; ui_i++) {
+                            dirItemNames[ui_i] = (TCHAR *)calloc(UI_DIR_NAME_MAX, sizeof(TCHAR));
+                            if (dirItemNames[ui_i] == NULL) {
+                                while (ui_i > 0) { ui_i--; free(dirItemNames[ui_i]); }
+                                free(dirItemNames);
+                                free(dirItemInfos);
+                                dirItemNames = NULL;
+                                dirItemInfos = NULL;
+                                printf("VMM: UI alloc failed\n");
+                                break;
+                            }
+                        }
+                        if (dirItemNames == NULL) {
+                            break;
                         }
 
                         refreshFileNames(pathNow, dirItemNames, dirItemInfos, filesCount);
@@ -705,16 +761,24 @@ void keyMsg(uint32_t key, int state) {
                     if (dirItemInfos[(*pageNow - 1) * 5 + *selectedItem - 1] == false) {
                         // open a folder
 
-                        pathList->next = (struct strNode *)malloc(sizeof(struct strNode)); // new node.
-                        (pathList->next)->prev = pathList;                                 // set prev node.
-                        (pathList->next)->next = nullptr;
+                        TCHAR *ui_dirName = dirItemNames[(*pageNow - 1) * 5 + *selectedItem - 1];
+                        struct strNode *ui_newNode = (struct strNode *)malloc(sizeof(struct strNode)); // new node.
+                        if (ui_newNode == NULL) {
+                            printf("VMM: UI alloc failed\n");
+                            break;
+                        }
+                        ui_newNode->str = (TCHAR *)calloc(strlen(ui_dirName) + 2, sizeof(TCHAR)); // new str (+ trailing slash).
+                        if (ui_newNode->str == NULL) {
+                            free(ui_newNode);
+                            printf("VMM: UI alloc failed\n");
+                            break;
+                        }
+                        ui_newNode->prev = pathList;                                       // set prev node.
+                        ui_newNode->next = nullptr;
+                        pathList = ui_newNode; // switch to next node.
 
-                        pathList = pathList->next; // switch to next node.
-
-                        pathList->str = (TCHAR *)calloc(strlen(dirItemNames[(*pageNow - 1) * 5 + *selectedItem - 1]) + 1, sizeof(TCHAR)); // new str.
-
-                        strcpy(pathList->str, dirItemNames[(*pageNow - 1) * 5 + *selectedItem - 1]);
-                        strcat(pathList->str, "/");
+                        strcpy(pathList->str, ui_dirName);
+                        ui_path_append(pathList->str, strlen(ui_dirName) + 2, "/");
 
                         getWholePath(pathNow);
 
@@ -1024,7 +1088,8 @@ void refreshFileNames(TCHAR *path, TCHAR **names, bool *info, unsigned long *cou
     f_opendir(&dir, path);
     for (int i = 0; i < *counts; i++) {
         if (f_readdir(&dir, &fno) == FR_OK) {
-            strcat(names[i], fno.fname);
+            strncpy(names[i], fno.fname, UI_DIR_NAME_MAX - 1);
+            names[i][UI_DIR_NAME_MAX - 1] = 0;
             if (fno.fattrib & AM_DIR) {
                 info[i] = false;
             } else {
@@ -1038,11 +1103,17 @@ void refreshFileNames(TCHAR *path, TCHAR **names, bool *info, unsigned long *cou
 }
 
 void refreshDir() {
-    for (int i = 0; i < *filesCount; i++) {
-        free(dirItemNames[i]);
+    if (dirItemNames != NULL) {
+        for (int i = 0; i < *filesCount; i++) {
+            free(dirItemNames[i]);
+        }
+        free(dirItemNames);
+        dirItemNames = NULL;
     }
-    free(dirItemNames);
-    free(dirItemInfos);
+    if (dirItemInfos != NULL) {
+        free(dirItemInfos);
+        dirItemInfos = NULL;
+    }
 
     if (f_opendir(&fileManagerDir, pathNow) == FR_OK) {
         if (f_readdir(&fileManagerDir, &fileInfo) == FR_OK) {
@@ -1055,8 +1126,27 @@ void refreshDir() {
 
             dirItemNames = (TCHAR **)calloc(*filesCount, sizeof(TCHAR *));
             dirItemInfos = (bool *)calloc(*filesCount, sizeof(bool));
+            if ((dirItemNames == NULL) || (dirItemInfos == NULL)) {
+                if (dirItemNames) { free(dirItemNames); }
+                if (dirItemInfos) { free(dirItemInfos); }
+                dirItemNames = NULL;
+                dirItemInfos = NULL;
+                *filesCount = 0;
+                printf("VMM: UI alloc failed\n");
+                return;
+            }
             for (int i = 0; i < *filesCount; i++) {
-                dirItemNames[i] = (TCHAR *)calloc(255, sizeof(TCHAR));
+                dirItemNames[i] = (TCHAR *)calloc(UI_DIR_NAME_MAX, sizeof(TCHAR));
+                if (dirItemNames[i] == NULL) {
+                    for (int j = 0; j < i; j++) { free(dirItemNames[j]); }
+                    free(dirItemNames);
+                    free(dirItemInfos);
+                    dirItemNames = NULL;
+                    dirItemInfos = NULL;
+                    *filesCount = 0;
+                    printf("VMM: UI alloc failed\n");
+                    return;
+                }
             }
 
             refreshFileNames(pathNow, dirItemNames, dirItemInfos, filesCount);
@@ -1065,11 +1155,11 @@ void refreshDir() {
 }
 
 void getWholePath(TCHAR *ans) {
-    memset(ans, 0, 512);
+    memset(ans, 0, UI_PATH_MAX);
     struct strNode *nodeNow = pathList_firstNode;
 
     for (;;) {
-        strcat(ans, nodeNow->str);
+        ui_path_append(ans, UI_PATH_MAX, nodeNow->str);
         if (nodeNow->next == nullptr) {
             break;
         } else {
@@ -1087,9 +1177,14 @@ void getSuffix(TCHAR *ret, TCHAR *filename) {
                 dot = i;
         }
         dot++;
-        strncpy(ret, filename + dot, len - dot);
+        if ((dot >= len) || ((len - dot) > 63)) {
+            ret[0] = 0;
+        } else {
+            memcpy(ret, filename + dot, len - dot);
+            ret[len - dot] = 0;
+        }
     } else {
-        strcpy(ret, "");
+        ret[0] = 0;
     }
 }
 
