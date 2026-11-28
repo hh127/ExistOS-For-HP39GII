@@ -296,6 +296,8 @@ static void ui_path_append(TCHAR *dst, size_t dstsz, const TCHAR *src) {
 - **V5**：`fonts_hzk_start..end` 实际长度，确认 `offset+32 <= size` 公式（当前只知 `extern uint32_t`）。
 - **V6**：`UICore.cpp` 936 编解码往返后字节级一致性（先对未修改文件做一次“读→写回→`git diff` 应为空”的预演）。
 
+> 2026-11-28 实施后：V1/V2/V3 已闭环；V4–V8 见 §12.5。
+
 ## 10. 提交边界
 
 - 分支：`opt/op-008-uicore-bounds`（自 `build-125-opt` 当前 HEAD）
@@ -310,3 +312,52 @@ static void ui_path_append(TCHAR *dst, size_t dstsz, const TCHAR *src) {
 - **OP-009**（显示帧缓冲生命周期）：独立（`disp_buf` 分配/释放），本 OP 不触碰。
 - **OP-006**（缺页标志）：无交集。
 - 阶段 2 总表对 OP-008 的“4 类出口”描述过窄；本设计复核为 **8 条缺陷（S1–S8）**，与 `02-summary.md` 的证据 cite 一致但更完整。
+
+## 12. 实施记录（阶段 4，2026-11-28）
+
+### 12.1 落盘与提交
+
+| 项 | 内容 |
+| :--- | :--- |
+| 分支 | `opt/op-008-uicore-bounds`（自 `build-125-opt` `5d48736`） |
+| commit-1 | `b82ba80` `ui: bound title and GBK drawing buffers in UICore (OP-008a)` — `UICore.h` **+32/−9**（S1–S4 / M1–M4） |
+| commit-2 | `5eb5ecc` `ui: bound file-manager names/paths and check allocations (OP-008b)` — `UICore.cpp` **+118/−23**（S5–S8 / M5–M6） |
+| 合计 | 2 files **+150/−32**；`git ls-files --eol` 均 `i/lf w/crlf` |
+| 编解码 | `UICore.h` 31,885 B（CR=LF=1,119）、`UICore.cpp` 45,478 B（CR=LF=1,338）；`UICore.cpp` 用**字节级 ASCII 替换**，GBK 字节未被整体重编码（只命中区间变化），无整文件 diff |
+
+### 12.2 实施细节（与 §3 的偏差）
+
+- M1：`title_len = strlen(title) + 1`，`pvPortMalloc(title_len)` 后 `memcpy`；失败保持 `title=NULL`。
+- M2：`refreshTitle()` 判空提前返回，标题绘制改 `"%s"`。
+- M3：`vsnprintf(buffer, sizeof(buffer), …)` + `ret<0` 返回 + 末字节保险；`format==NULL` 直接返回。
+- M4：`lv/hv` 限定 `0xA1..0xFE`（`0..93`），上界改 `offset + 32 <= (end - start)`；`draw_printf` 的 GBK 尾字节为 NUL 时 `i++/continue`。
+- M5：新增 `UI_DIR_NAME_MAX (FF_LFN_BUF+1)`、`UI_PATH_MAX 2048`、`ui_path_append()`；目录项 `calloc(255)`→`UI_DIR_NAME_MAX`（`:575`/`:1059` 两处）；`refreshFileNames` 的 `strcat`→有界 `strncpy`+NUL；`getWholePath` 的 `memset 512`→`UI_PATH_MAX` 且改 `ui_path_append`；进目录节点改为**先分配、再挂链**，`calloc(strlen+2)` 容纳尾 `/`。
+- M6：三处分配块全部判空；失败时释放已分配项、`printf("VMM: UI alloc failed\n")`、`break` 留在原页；`refreshDir` 的 `free` 加判空；`getSuffix` 改 `memcpy` + ≤63 + 强制 NUL。
+- 未改：`getSuffix` 的 `uint16_t` 下标（FatFs 名长 ≤255，不可达；登记 V7）。
+
+### 12.3 构建门禁（C1）
+
+- 删 `build/` 后 clean build：**0 error / 9 warning（=基线，全部 KhiCAS `-Wregister`）**，`Built target ExistOS.sys` 成功。
+- 产物：`rom.bin` 93,760 B、`OSLoader.sb` 93,984 B（loader 未变）；`System/ExistOS.sys` **5,274,932 → 5,275,772 B（+840 B）**；`sys.elf` text 5,266,320 / data 4,948 / bss 28,960 / dec 5,300,228；`rom.elf` text 91,622 / data 2,104 / bss 390,464 / dec 484,190 ⇒ SRAM 余量仍 40,098 B。
+- 备注：`.sys` SHA256 每次构建不同（镜像头含 build stamp/sym hash 之外的构建时间），**同尺寸 ≠ 同字节**；本次 clean 产物 `96D135F2…`，此前增量产物为 `E34F6C22…`。
+
+### 12.4 运行时门禁（C2/C3/C5）
+
+| 项 | 结果 |
+| :--- | :--- |
+| C2 EMU-02（增量产物） | `-Tag op008-verify` **PASS**：100 行，Booting 2 / SysBooting 1 / STATUS 1 / VMEnable 1，panic·timeout·psense·noSystem·interrupt 全 0 |
+| C2 EMU-02（clean 产物） | `-Tag op008-final` **PASS**：94 行、标记同上全 0；sys sha `96D135F2…`、注入镜像 `76EB0D76…` |
+| C3 EMU-03（首次） | 与旧 golden 在 120/160 s **mismatch 0.2138** —— 根因是 **golden 采得过早**（旧 golden 是“未格式化提示屏”，新构建此时已进桌面），非代码回归 |
+| C3 EMU-03（稳定态重采） | `desktop2` golden（200/230/260 s，crop `22,190,553,425`）：键盘对照 **match，ratio 0.0011（136/124785，0.11%）** ⇒ **正常路径视觉零回归**；差异源登记 V8 |
+| C5 文件管理器路径 | `F2` 格式化 → `F5` 打开文件管理器：`1 item(s) [./] (1/1)`、`exitos_config.json`，串口 152 行、panic/timeout/psense 全 0 ⇒ M5/M6 的目录分配/有界拷贝/路径拼接/`draw_printf` 截断在真实路径执行且无回归 |
+| 附带（EMU-03 侧） | QMP 鼠标点击注入在本 build **不生效**（400/800 ms hold 均停在提示屏）；原“点击 ≡ 键盘”结论回退，见 `audit/06-emu03-graphics-keys.md` §4.3 |
+
+### 12.5 静态门禁（C4）与待验证闭环
+
+- `UICore.cpp`：`vsprintf` 0（`vsnprintf` 1 处）；`strcat(` 仅剩 2 处注释（`:543`/`:789`）；`strcpy(` 剩 2 处（`:594` 常量 `/`、`:780` 目标容量 ≥ 源+1）；全部 `calloc/malloc` 后紧邻判空。`UICore.h`：`vsprintf` 0、`vsnprintf` 1。
+- **已闭环**：V1（`vsnprintf` 可链接、运行正常）、V2（无调用方使用 `draw_printf` 返回值）、V3（文件管理器路径已实测跑通，见 C5）。
+- **未闭环**：V4（`filesCount` 上限与 +1 B/项增量，需构造大量文件目录）、V5（`fonts_hzk` 实际长度，代码用地址差运行时安全但未取字节数）、V6（GBK 整体往返一致性，已用“只改 ASCII 区间”规避）、V7（`getSuffix` `uint16_t` 下标，不可达）、V8（136 px 差异来源）。
+
+### 12.6 回滚
+
+`git revert 5eb5ecc && git revert b82ba80`（**先新后旧**）；回滚后重跑 C1/C2/C3（稳定态 golden 应仍 match）。本 OP 不触碰 `System/` 以外模块，无跨模块 ABI 变更。

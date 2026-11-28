@@ -7,14 +7,14 @@
 
 ## 当前状态
 
-- **当前分支 / Commit**：`build-125-opt` / `59062e1`（集成分支，已包含阶段 4 的 5 个 OP + OP-006 + OP-006b + EMU-01/02/03 + PR 物料；`tag build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动）
-- **当前所处阶段**：**阶段 5 —— OP-006/006b 已完成；OP-008 阶段 3 设计完成，待阶段门批准**（2026-11-28）。选项①「整理 PR 物料」已完成：PR 正文 `audit/07-pr-build-125-opt.md`，离线物料在 `D:\github\HP39GLL\out\pr\`（patches、`build-125-opt.bundle`、4 份 evidence JSON）
+- **当前分支 / Commit**：`opt/op-008-uicore-bounds` / `2f26be0`（OP-008 实施分支，自 `build-125-opt` `5d48736`；`build-125-opt` 仍停在 `5d48736`，可快进；`tag build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动）
+- **当前所处阶段**：**阶段 5 —— OP-006/006b 已完成；OP-008 已实施（2 commit、门禁全过），待阶段 4→5 门验收/合并**（2026-11-28）。选项①「整理 PR 物料」已完成：PR 正文 `audit/07-pr-build-125-opt.md`，离线物料在 `D:\github\HP39GLL\out\pr\`
 - **合并记录（2026-11-28 步骤①）**：`build-125-opt` 由 `4eccca0` 快进至 `77d66a3`（后追加 `ff9408e`/`ef16a92`/`e66ab9a`/`8884ab5`/`03bde63`）；6 个 `opt/op-*` 中 **5 个审计分支**（op-001 / op-002-003 / op-004 / op-005a / op-006）均已是祖先并包含；**`opt/from-build125`（tip `03be4ba`，早期 devkit/perf-boot 实验，含 `devkit/setup-*.ps1` 等 43 文件差异）与本审计无关，未并入**（其 `devkit/` 脚本仅作 EMU-03 只读参考，存于 `out/emu03/ref/`）
 - **最终门禁（2026-11-28，HEAD `03bde63`，删 `build/` 后 clean build）**：**0 error / 9 warning（=基线）**、12 s；`ExistOS.sys` 5,274,932 B（不变）、`rom.bin` 93,760 B、`OSLoader.sb` 93,984 B；EMU-02 `-Tag pr-validate-final` **PASS**（102 行、Booting 2 / SysBooting 1 / STATUS 1 / VMEnable 1、panic·timeout·psense·noSystem·interrupted 全 0、`git_dirty=false`）
 - **PR 范围**：17 commits（源码 8 files **+195/−70**，`System/` 零改动；总 diff 31 files +5376/−71）；离线物料 `out/pr/{patches×17, build-125-opt.bundle, evidence×4, PR.md}`；**建议 `--no-ff` 合并、不要 squash**（逐点可 revert）
-- **当前阻塞 / 待用户确认（阶段 5 门）**：**OP-008 设计已就绪，等批准 D1–D5**（`audit/03-design-OP-008.md`）。建议：D1=目录项缓冲取 `FF_LFN_BUF+1`（256 B，与 FatFs 对齐）；D2=标题改走 %s 格式（不再当格式串）；D3=分配失败留在原页并 printf 一行；D4=非法 GBK 静默跳过；D5=超长路径截断 + printf
-- **EMU-03 V1/V3（2026-11-28 已完成）**：鼠标点击 F2 键帽中心 (160,483) 与键盘 F2 **帧 0 像素差异**（crop `22,190,553,425`，ratio 0.0000，串口 665 行/STATUS 11 与键盘同档）⇒ 点击注入生效；像素级 golden 门禁可用（`--golden-set/--update-golden/--max-diff-ratio/--diff-crop`，mismatch → verdict FAIL）；golden 在 `out/emu03/golden/desktop/`，证据 `out/emu03/runs/emu03-v3kbd`、`emu03-v1click`；详见 `audit/06-emu03-graphics-keys.md` §4.3
-- **下一步动作（批准后）**：建 `opt/op-008-uicore-bounds` → commit-1 `UICore.h`（S1–S4/M1–M4）、commit-2 `UICore.cpp`（S5–S8/M5–M6，**GBK 字节级编辑**）→ clean build + EMU-02 PASS + **EMU-03 desktop golden match（C3，预期 0 差异）** → 回填设计 §11 与看板；另一候选：OP-007（需先回收 SRAM）、OP-002·OP-003 真机注入
+- **OP-008 门禁（2026-11-28，`opt/op-008-uicore-bounds`）**：commit `b82ba80`（`UICore.h` +32/−9，S1–S4）+ `5eb5ecc`（`UICore.cpp` +118/−23，S5–S8）；clean build **0 error / 9 warning（=基线）**，`ExistOS.sys` 5,274,932→**5,275,772 B（+840）**、rom/sb 不变、SRAM 余 40,098 B；**EMU-02 PASS**（`op008-verify` 100 行 / `op008-final` 94 行，panic·timeout·psense 全 0）；**EMU-03 稳定态 golden match 0.0011（136/124785，<0.5%）**=视觉零回归；**文件管理器路径实测跑通**（F2→F5：`1 item(s)…exitos_config.json`，无 panic）；详见 `audit/03-design-OP-008.md` §12
+- **EMU-03（2026-11-28 修订）**：**V3 稳定态 golden 门禁可用**（键盘对照 match ratio 0.0011）；**V1 点击结论回退 —— 本 build 不响应 QMP 点击**（400/800 ms hold 仍停在未格式化提示屏；此前“0 差异”系 golden 早采的假通过）；交互验证改用键盘（F2 格式化、F5 文件管理器均成功）；golden 集 `desktop2`（200/230/260 s，crop `22,190,553,425`），证据 `out/emu03/runs/{emu03-g-old,emu03-k-cmp,emu03-c-cmp,emu03-click2,emu03-filemgr2}`；详见 `audit/06-emu03-graphics-keys.md` §4.3/§4.4
+- **下一步动作**：OP-008 待门验收 → 合并 `opt/op-008-uicore-bounds` 到 `build-125-opt`（含本文件与设计 §12 的 document commit）；之后候选：OP-007（需先回收 SRAM）、OP-009（显示帧缓冲，EMU-03 已有稳定态视觉门禁）、OP-002·OP-003 真机注入
 - **阶段 1 进度**：**T1 139/139（100%）、T2 356/356（100%）**；六批模块报告全部完成（`osloader-core.md`/`osloader-drivers.md`/`system-kernel.md`/`system-graphics.md`/`system-fs-apps.md`/`build-and-emu.md`）
 
 ---
@@ -174,7 +174,7 @@
 
 | 编号 | 简短标题 | 设计文档 | 改动文件（预计） | 状态 | 预期收益（估算） | Commit |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `OP-008` | UI 堆/字符串安全批修（复核 **8 条缺陷** S1–S8：标题 NUL 越界+未判空、标题作格式串、`vsprintf`+256 B 栈缓冲（长路径可溢出 ≤1791 B）、GBK 下标下溢/单侧上界、目录项 255 vs `FF_LFN_BUF+1`=256、路径/`getWholePath` 无界、进入目录 `strlen+1`+`strcat` 尾斜杠 **必然越界 1 B**、`getSuffix` 无界 `strncpy`） | `03-design-OP-008.md` | `System/graphics/UICore.h`、`System/graphics/UICore.cpp`（**GBK 编码**） | **设计完成，待阶段门批准（D1–D5）** | 消除 4 类可触发 UB + 2 处必然/潜在越界写；正常路径行为不变（EMU-03 golden 应 0 差异）；ROM 估 +200~400 B、SRAM 增 <100 B | — |
+| `OP-008` | UI 堆/字符串安全批修（复核 **8 条缺陷** S1–S8：标题 NUL 越界+未判空、标题作格式串、`vsprintf`+256 B 栈缓冲（长路径可溢出 ≤1791 B）、GBK 下标下溢/单侧上界、目录项 255 vs `FF_LFN_BUF+1`=256、路径/`getWholePath` 无界、进入目录 `strlen+1`+`strcat` 尾斜杠 **必然越界 1 B**、`getSuffix` 无界 `strncpy`） | `03-design-OP-008.md` | `System/graphics/UICore.h`、`System/graphics/UICore.cpp`（**GBK 编码**） | **已完成 2026-11-28（门禁全过，待验收/合并）** | 2 commits **+150/−32**；clean build 0 error/9 warning；`sys` **+840 B**（5,275,772）、rom/sb 不变、SRAM 余 40,098 B；EMU-02 PASS（100/94 行，错误 0）；EMU-03 稳定态 golden **match 0.0011**；文件管理器路径实测无回归 | `b82ba80` / `5eb5ecc` |
 | `OP-006` | 缺页标志出口统一收口清零（复核确认 **8 个**出入口，S1–S8，非仅 4 类） | `03-design-OP-006.md` | `vmMgr.c`、`vectors.c`、`llapi.c`、`start.c` | **已完成 2026-11-28（待验收）** | clean build 0 error/9 warning（零新增）、+53/−19；rom.bin 93,336→**93,580 B**、sb 93,808 B、sys 5,274,932 不变、text 91,440 / bss 390,644 / dec 484,188（SRAM 余 **40,100 B**）；**EMU-02 A/B PASS**（新 95 行 vs 基线 `3201337` 93 行，标记全一致、panic/timeout/psense=0）；**TEMP 机制注入**：强制标志残留 → guest 失去虚拟中断（205 行、`PageFault Entries:554`），还原后签名恢复（86 行/Info=0） | `84c93da` |
 
 **阶段 4 门禁（每个 OP 必做）**
@@ -196,6 +196,7 @@
 - **OP-004**：panic 面板人工触发（UND/DAB/VM OOM 路径），确认 `System Panic!` 与原因串正常显示。
 - **OP-005a**：队满注入的可复现脚本仍未完成；**计数器运行时读数已取得**（EMU-01 全链路 120 s，`SWI Queue MaxDepth:0` / `SWI Queue Drops:0`，各 2 次采样）；队满失败分支运行时行为仍未实测。
 - **OP-006**：V1 `reload_DFLPT_seg()==2`（E1）的真实触发频率与真机 DFLPT 段命中场景（TEMP 注入只模拟"标志残留"机制，非 E1 精确路径）；V2 队满概率/长时间 fault storm；V3 多任务并发下 `bool` 语义；V5 `VM_Unconscious` 是否返回；**计数器采样已解决（OP-006b，`ff9408e`）**：`vBatteryMon`（`start.c:915-935`，每 3 s）追加 `PF Stats: E/P/D` 与 `Queue Stats: SWI MaxDepth/Drops/IO_Timeouts`，EMU-02 120 s 采到 24 次（E 0→573 与 Info 块一致）；`vTask1` 的 `printTaskList` 仍可能被饿死（`start.c:133-145`），故不再依赖它。
+- **OP-008**：V4 `filesCount` 上限与 +1 B/项内存增量；V5 `fonts_hzk` 实际长度；V6 GBK 整体往返一致性；V7 `getSuffix` `uint16_t` 下标（不可达）；V8 EMU-03 稳定态 136 px 差异来源；真机文件管理器长名/深层路径边界用例。
 - **通用**：**EMU-01 全链路已完成（2026-11-28）**（方法/证据：`audit/04-emu01-fullchain.md`；脚本与日志在仓库外 `out/phase4/emu01/`）：fixture / 上游 `af62335` / 本次 `4d75862` 三组均 boot 到 guest `SYSTEM STATUS`，`Virtual Memory Enable.`=1，panic/timeout/psense 全 0；5 个 OP 的运行时回归随之从 loader 引导段提升到 guest 全链路（USB/psense 注入/panic 面板/队满注入仍属真机或 EMU 专项）。
 - **验证链**：**EMU-02 统一入口已完成（2026-11-28）**（脚本 `out/emu02/emu02.ps1`，产物 `out/emu02/runs/<tag>/result.json`）：一条命令完成「构建 → 注入 → 限时运行 → 标记断言 → PASS/FAIL」；说明见 `audit/05-emu02-harness.md`。build 模式假失败已修复（2026-11-28，`Invoke-NativeToLog` 直读 stdout/stderr + 三重成败判定）；自测 `op006-buildfix`/`op006b-counters` 均 build.ok=true；详见该文件 §7-7。
 
@@ -207,5 +208,5 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `EMU-01` | 无头全链路冒烟：跑本次 loader + 本次 System 到 guest `SYSTEM STATUS`；采用“fixture NAND 镜像页 1984 注入”法，不改 EmuGII | **已完成 2026-11-28** | 三组 A/B/C 全链路通过（fixture/上游 `af62335`/本次 `4d75862`）；本次构建多输出 `Flash IO_Timeouts:0`、`SWI Queue MaxDepth:0`、`SWI Queue Drops:0`，panic/timeout/psense 全 0；方法见 `audit/04-emu01-fullchain.md` | `—`（仅 audit 文档；源码/模拟器零改动） |
 | `EMU-02` | 统一验证入口：构建 → 注入 → 限时冒烟 → 关键日志断言 → 机器可读结果（`result.json` + 单行 `RESULT`） | **已完成 2026-11-28** | 入口 `out/emu02/emu02.ps1`（仓库外）；自测两条均 PASS（仅运行时 95 行串口 / 含构建 13 s、0 error / 0 warning），断言覆盖 Booting/SystemBooting/SYSTEM STATUS/VM Enable 与 panic/timeout/psense 零值；说明见 `audit/05-emu02-harness.md` | `—`（仅 audit 文档与仓外脚本；源码/模拟器零改动） |
-| `EMU-03` | 图形/按键自动化：LCD 截图 + 按键/点击注入 + 像素 golden 门禁，支撑图形层视觉回归 | **部分完成 2026-11-28**：V1（鼠标点击生效性）、V3（帧 baseline diff 门禁）已完成；V2（按键映射）/V4（镜像持久化）/V5（并入 EMU-02）未做 | V1：点击 F2 键帽 ≡ 键盘 F2（0 像素差异）；V3：golden `desktop` 3 帧、mismatch→FAIL；方法见 `audit/06-emu03-graphics-keys.md` §4.3 | `—`（仅 audit 文档与仓外脚本；源码/模拟器零改动） |
+| `EMU-03` | 图形/按键自动化：LCD 截图 + 键盘注入 + **稳定态**像素 golden 门禁，支撑图形层视觉回归 | **部分完成 2026-11-28（修订）**：V3 已完成；V2/V4/V5 未做；**V1 点击不成立（已回退）** | V3：键盘对照 match ratio 0.0011、mismatch→FAIL；V1：QMP 点击 400/800 ms 均无效果（早前“0 差异”为假通过）；F2→F5 文件管理器路径实测可达；详见 `audit/06-emu03-graphics-keys.md` §4.3/§4.4 | `—`（仅 audit 文档与仓外脚本；源码/模拟器零改动） |
 | `EMU-04` | EmuGII 外部修改（`stmp3770_lcdif.c`）登记与基线还原策略 | **已完成登记**（`out/phase0/emugii-local-diff.patch`） | — | — |
