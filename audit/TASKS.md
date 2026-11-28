@@ -7,12 +7,12 @@
 
 ## 当前状态
 
-- **当前分支 / Commit**：`build-125-opt` / `ff9408e`（集成分支，已包含阶段 4 的 5 个 OP + OP-006 + OP-006b；`tag build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动）
-- **当前所处阶段**：**阶段 5 第 1 点 OP-006 已实施完成（2026-11-28），OP-006b 观测通道已完成，待阶段 4→5 门（用户验收）**
-- **合并记录（2026-11-28 步骤①）**：`build-125-opt` 由 `4eccca0` 快进至 `ff9408e`；6 个 `opt/op-*` 中 **5 个审计分支**（op-001 / op-002-003 / op-004 / op-005a / op-006）均已是祖先并包含；**`opt/from-build125`（tip `03be4ba`，早期 devkit/perf-boot 实验，含 `devkit/setup-*.ps1` 等 43 文件差异）与本审计无关，未并入**
-- **当前进行项**：步骤② 已完成——`out/emu02/emu02.ps1` build 段改为 Process 直读（带 build 模式自测 PASS），并以 `ff9408e` 增加 `PF Stats`/`Queue Stats` 确定性采样行（EMU-02 120 s：369 行、采样 24 次、panic·drop 全 0）
-- **当前阻塞 / 待用户确认**：阶段 4→5 门——验收 OP-006 与 OP-006b 后决定步骤③方向（继续阶段 5 下一 OP / EMU-03 图形按键链 / 合并回上游）
-- **下一步动作**：步骤③——按用户指示继续阶段 5 下一点（候选：EMU-03 或 `OP-002/OP-003` 真机注入；`OP-007` 需先回收 SRAM）
+- **当前分支 / Commit**：`build-125-opt` / `ef16a92`（集成分支，已包含阶段 4 的 5 个 OP + OP-006 + OP-006b + EMU-02 build 模式修复与文档；`tag build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动）
+- **当前所处阶段**：**阶段 5 第 1 点 OP-006 已实施完成（2026-11-28），OP-006b 观测通道已完成，待阶段 4→5 门（用户验收）**；用户指令「1 2 3 按建议顺序执行」的三个步骤已全部完成
+- **合并记录（2026-11-28 步骤①）**：`build-125-opt` 由 `4eccca0` 快进至 `77d66a3`（后追加 `ff9408e`/`ef16a92`）；6 个 `opt/op-*` 中 **5 个审计分支**（op-001 / op-002-003 / op-004 / op-005a / op-006）均已是祖先并包含；**`opt/from-build125`（tip `03be4ba`，早期 devkit/perf-boot 实验，含 `devkit/setup-*.ps1` 等 43 文件差异）与本审计无关，未并入**（其 `devkit/` 脚本仅作 EMU-03 只读参考，存于 `out/emu03/ref/`）
+- **当前进行项**：步骤② 已完成——`out/emu02/emu02.ps1` build 段改为 Process 直读（带 build 模式自测 PASS），并以 `ff9408e` 增加 `PF Stats`/`Queue Stats` 确定性采样行（EMU-02 120 s：369 行、采样 24 次、panic·drop 全 0）；步骤③ 已完成——**EMU-03 图形/按键链建立**（`out/emu03/emu03.py`：QMP `screendump` 帧截图 + `input-send-event` 按键/点击注入；实测 4 帧/3 不同，注入 F2 后 5 帧全不同、668 行串口、进入 KhiCAS UI），文档 `audit/06-emu03-graphics-keys.md`
+- **当前阻塞 / 待用户确认**：阶段 4→5 门——验收 OP-006/OP-006b/EMU-02 修复/EMU-03 后决定下一步（合并回上游整理 PR / 继续阶段 5 下一 OP / 补 EMU-03 V1–V5）
+- **下一步动作**：等待阶段门；若继续，EMU-03 的 V1（鼠标点击生效性）、V3（帧 baseline diff 门禁）、V4（格式化镜像持久化）、V5（并入 EMU-02 入口）可先补，以便视觉类 OP（OP-004 面板/OP-009 帧缓冲/OP-008 UI）具备自动门禁
 - **阶段 1 进度**：**T1 139/139（100%）、T2 356/356（100%）**；六批模块报告全部完成（`osloader-core.md`/`osloader-drivers.md`/`system-kernel.md`/`system-graphics.md`/`system-fs-apps.md`/`build-and-emu.md`）
 
 ---
@@ -29,7 +29,7 @@
 | 编号 | 决策 | 执行状态 |
 | :--- | :--- | :--- |
 | ENV-01 | **批准**：阶段 1 可只读研究 EmuGII `flash.initial.bin` 的 System/FTL 注入（不改仓库源码，脚本放仓外） | **已完成（EMU-01/EMU-02，2026-11-28）** |
-| ENV-02 | **批准**：图形截图/按键注入等验证链增强放**仓库外脚本**（`D:\github\HP39GLL\out\phase0\`） | 待批次 4/6 实施（EMU-03） |
+| ENV-02 | **批准**：图形截图/按键注入等验证链增强放**仓库外脚本**（`D:\github\HP39GLL\out\phase0\`） | **已完成（EMU-03，2026-11-28）**：`out/emu03/emu03.py`，见 `audit/06-emu03-graphics-keys.md` |
 | ENV-03 | **统一以 EmuGII 为唯一基准模拟器**；旧版 Emulator 仅作旁证 | 已生效（`00-baseline.md` §7） |
 | ENV-04 | **同意固化仓外构建脚本** | 已创建 `out/phase0/build.ps1`（构建入口，不写入仓库） |
 | ENV-05 | **先记录 EmuGII 本地修改**再取数 | 已保存 `out/phase0/emugii-local-diff.patch` 并登记 SHA256（见 `00-baseline.md` §10.1） |
