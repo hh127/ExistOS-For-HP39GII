@@ -7,11 +7,11 @@
 
 ## 当前状态
 
-- **当前分支 / Commit**：`opt/op-005a-swi-visibility` / `4d75862`（阶段 4 第 5 个 commit；分支链 `opt/op-001-msc-hardening` → `opt/op-002-003-mtd-gpmi` → `opt/op-004-panic-literal` → `opt/op-005a-swi-visibility`，均基于上游 `af62335`；`upstream/build-125` 仍零改动）
-- **当前所处阶段**：**阶段 4（固件增量优化实施）——已批准的 5 个优化点全部完成**（OP-001、OP-002、OP-003、OP-004、OP-005a），单点单提交、固件与模拟器改动分离
-- **当前进行项**：5 个 commit 的设计文档 §10/§11 实施记录与实测数据已回填；本看板队列表已同步
-- **当前阻塞 / 待用户确认**：**阶段 4→5 阶段门**——是否合并回 `upstream/build-125`、是否进入阶段 5（剩余 OP）、或先补 EMU-01 全链路验证；真机项（USB MSC 枚举/INQUIRY、NAND psense 失败注入、panic 面板、SWI 队满注入）需用户提供设备或授权
-- **下一步动作**：向用户汇报 5 commit 汇总 + 待验证清单，等用户决定合并/继续/暂停
+- **当前分支 / Commit**：`build-125-opt` / `ad75108`（本地集成分支：`opt/op-005a-swi-visibility` 已快进合并，含 OP-001…OP-005a 五个修复、`AGENTS.md`+`audit/` 文档与 `.gitignore` 的 `/out/` 规则；tag `build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动）
+- **当前所处阶段**：**阶段 4 已完成**（5 个优化点全部实施，构建/冒烟/A-B 门禁通过）；现处 **阶段 4→5 阶段门**，等待选定阶段 5 优化点
+- **当前进行项**：验证链补强已完成——EMU-01（全链路冒烟）与 EMU-02（统一入口 + JSON 结果）均完成并自测通过
+- **当前阻塞 / 待用户确认**：阶段 5 选点（建议 OP-006「缺页标志 4 类出口清零」；OP-007 需先回收 SRAM）；真机项（USB MSC 枚举/INQUIRY、NAND psense 失败注入、panic 面板、SWI 队满注入）需设备或授权
+- **下一步动作**：用户选定阶段 5 优化点后，按阶段 3 模板先出单点设计，再进阶段 4 实施
 - **阶段 1 进度**：**T1 139/139（100%）、T2 356/356（100%）**；六批模块报告全部完成（`osloader-core.md`/`osloader-drivers.md`/`system-kernel.md`/`system-graphics.md`/`system-fs-apps.md`/`build-and-emu.md`）
 
 ---
@@ -27,7 +27,7 @@
 
 | 编号 | 决策 | 执行状态 |
 | :--- | :--- | :--- |
-| ENV-01 | **批准**：阶段 1 可只读研究 EmuGII `flash.initial.bin` 的 System/FTL 注入（不改仓库源码，脚本放仓外） | 待批次 6 实施（EMU-01） |
+| ENV-01 | **批准**：阶段 1 可只读研究 EmuGII `flash.initial.bin` 的 System/FTL 注入（不改仓库源码，脚本放仓外） | **已完成（EMU-01/EMU-02，2026-11-28）** |
 | ENV-02 | **批准**：图形截图/按键注入等验证链增强放**仓库外脚本**（`D:\github\HP39GLL\out\phase0\`） | 待批次 4/6 实施（EMU-03） |
 | ENV-03 | **统一以 EmuGII 为唯一基准模拟器**；旧版 Emulator 仅作旁证 | 已生效（`00-baseline.md` §7） |
 | ENV-04 | **同意固化仓外构建脚本** | 已创建 `out/phase0/build.ps1`（构建入口，不写入仓库） |
@@ -57,7 +57,7 @@
 | 产物 | `ExistOS.sys` 5,274,932 B；`OSLoader.sb` 93,248 B；`rom.bin` 93,012 B |
 | 内存 | System vmROM 6 MiB 已用 83.8%（余 1,021,029 B）；OSLoader 512 KiB SRAM 已用 92.3%（余 40,099 B） |
 | 覆盖清单 | 跟踪文件 8,531：T1 **139** 文件/35,045 行；T2 **356** 文件/243,519 行；T3 **8,036** 文件（已确认排除） |
-| 冒烟 | 本次 `rom.bin` 在 EmuGII 启动至 `Booting...`；本次 `ExistOS.sys` 在旧版模拟器完整启动至 `SYSTEM STATUS`（4.2 s）；全链路联合冒烟待 EMU-01 |
+| 冒烟 | 本次 `rom.bin` 在 EmuGII 启动至 `Booting...`；本次 `ExistOS.sys` 在旧版模拟器完整启动至 `SYSTEM STATUS`（4.2 s）；**全链路联合冒烟已完成（2026-11-28，EMU-01/EMU-02）**：本次 loader + 本次 System 在 EmuGII 跑到 guest `SYSTEM STATUS` |
 
 ---
 
@@ -185,6 +185,7 @@
 - **OP-004**：panic 面板人工触发（UND/DAB/VM OOM 路径），确认 `System Panic!` 与原因串正常显示。
 - **OP-005a**：队满注入的可复现脚本仍未完成；**计数器运行时读数已取得**（EMU-01 全链路 120 s，`SWI Queue MaxDepth:0` / `SWI Queue Drops:0`，各 2 次采样）；队满失败分支运行时行为仍未实测。
 - **通用**：**EMU-01 全链路已完成（2026-11-28）**（方法/证据：`audit/04-emu01-fullchain.md`；脚本与日志在仓库外 `out/phase4/emu01/`）：fixture / 上游 `af62335` / 本次 `4d75862` 三组均 boot 到 guest `SYSTEM STATUS`，`Virtual Memory Enable.`=1，panic/timeout/psense 全 0；5 个 OP 的运行时回归随之从 loader 引导段提升到 guest 全链路（USB/psense 注入/panic 面板/队满注入仍属真机或 EMU 专项）。
+- **验证链**：**EMU-02 统一入口已完成（2026-11-28）**（脚本 `out/emu02/emu02.ps1`，产物 `out/emu02/runs/<tag>/result.json`）：一条命令完成「构建 → 注入 → 限时运行 → 标记断言 → PASS/FAIL」，两条自测均 PASS（`-SkipBuild` 与否各一）；含构建时 13 s / 0 error / 0 warning。说明见 `audit/05-emu02-harness.md`。
 
 ---
 
@@ -193,6 +194,6 @@
 | 编号 | 优化目标 | 状态 | 验证结果 | Commit |
 | :--- | :--- | :--- | :--- | :--- |
 | `EMU-01` | 无头全链路冒烟：跑本次 loader + 本次 System 到 guest `SYSTEM STATUS`；采用“fixture NAND 镜像页 1984 注入”法，不改 EmuGII | **已完成 2026-11-28** | 三组 A/B/C 全链路通过（fixture/上游 `af62335`/本次 `4d75862`）；本次构建多输出 `Flash IO_Timeouts:0`、`SWI Queue MaxDepth:0`、`SWI Queue Drops:0`，panic/timeout/psense 全 0；方法见 `audit/04-emu01-fullchain.md` | `—`（仅 audit 文档；源码/模拟器零改动） |
-| `EMU-02` | 统一验证脚本：构建 → 超时冒烟 → 关键日志断言 → 机器可读结果；构建入口已固化为 `out/phase0/build.ps1` | 进行中（构建入口已固化） | — | — |
+| `EMU-02` | 统一验证入口：构建 → 注入 → 限时冒烟 → 关键日志断言 → 机器可读结果（`result.json` + 单行 `RESULT`） | **已完成 2026-11-28** | 入口 `out/emu02/emu02.ps1`（仓库外）；自测两条均 PASS（仅运行时 95 行串口 / 含构建 13 s、0 error / 0 warning），断言覆盖 Booting/SystemBooting/SYSTEM STATUS/VM Enable 与 panic/timeout/psense 零值；说明见 `audit/05-emu02-harness.md` | `—`（仅 audit 文档与仓外脚本；源码/模拟器零改动） |
 | `EMU-03` | 图形/按键自动化：LCD 截图与按键注入，支撑图形层视觉回归 | **已批准，待批次 4/6 实施** | — | — |
 | `EMU-04` | EmuGII 外部修改（`stmp3770_lcdif.c`）登记与基线还原策略 | **已完成登记**（`out/phase0/emugii-local-diff.patch`） | — | — |
