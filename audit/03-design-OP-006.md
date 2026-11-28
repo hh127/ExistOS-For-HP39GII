@@ -394,3 +394,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\github\HP39GLL\out\emu02\
 - 证据：`out/emu02/runs/op006b-counters/{serial.log,result.json}`、`out/phase4/build-op006b-clean.log`。
 
 **回滚**：`git revert ff9408e`（单 commit、单文件 3 行，纯观测输出，无行为语义）。
+
+### 11.7 PR 前评审清理（D4 最终落点）
+
+设计 §11 D4 曾建议「保留 `g_pagefault_stuck_cnt`」作为 TEMP 注入验证钩子（§7 允许省略，省略则从设计移除）。实施后发现该变量**没有任何自增点、也没有输出**：
+
+- `git grep -n g_pagefault_stuck_cnt` 在 `OSLoader/`、`System/` 下仅命中**声明本身**（`vmMgr.c:136`）；
+- §7 的 TEMP 机制注入验证实际使用 `g_pagefault_enter_cnt`（`PF Stats: E:…`）与「guest 虚拟中断停摆」判定，无需该变量。
+
+因此 PR 前按「省略」分支处理：**删除该 1 行声明**（commit `vm: drop unused g_pagefault_stuck_cnt counter (OP-006 review cleanup)`，1 file / −1 行），D4 记为「不保留」。此改动不改变任何行为路径，`PageFault Entries/Panics/Drops` 三个输出与 §11.6 采样通道不受影响。
