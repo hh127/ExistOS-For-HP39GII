@@ -7,13 +7,14 @@
 
 ## 当前状态
 
-- **当前分支 / Commit**：`build-125-opt` / `03bde63`（集成分支，已包含阶段 4 的 5 个 OP + OP-006 + OP-006b + EMU-02/03 + PR 物料；`tag build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动）
+- **当前分支 / Commit**：`build-125-opt` / `fe31f60`（集成分支，已包含阶段 4 的 5 个 OP + OP-006 + OP-006b + EMU-02/03 + PR 物料；`tag build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动）
 - **当前所处阶段**：**阶段 4→5 门（评审就绪）**——选项①「整理 PR 物料」已完成（2026-11-28）：PR 正文 `audit/07-pr-build-125-opt.md`，离线物料在 `D:\github\HP39GLL\out\pr\`（16 个 patch、`build-125-opt.bundle`、4 份 evidence JSON）
 - **合并记录（2026-11-28 步骤①）**：`build-125-opt` 由 `4eccca0` 快进至 `77d66a3`（后追加 `ff9408e`/`ef16a92`/`e66ab9a`/`8884ab5`/`03bde63`）；6 个 `opt/op-*` 中 **5 个审计分支**（op-001 / op-002-003 / op-004 / op-005a / op-006）均已是祖先并包含；**`opt/from-build125`（tip `03be4ba`，早期 devkit/perf-boot 实验，含 `devkit/setup-*.ps1` 等 43 文件差异）与本审计无关，未并入**（其 `devkit/` 脚本仅作 EMU-03 只读参考，存于 `out/emu03/ref/`）
 - **最终门禁（2026-11-28，HEAD `03bde63`，删 `build/` 后 clean build）**：**0 error / 9 warning（=基线）**、12 s；`ExistOS.sys` 5,274,932 B（不变）、`rom.bin` 93,760 B、`OSLoader.sb` 93,984 B；EMU-02 `-Tag pr-validate-final` **PASS**（102 行、Booting 2 / SysBooting 1 / STATUS 1 / VMEnable 1、panic·timeout·psense·noSystem·interrupted 全 0、`git_dirty=false`）
 - **PR 范围**：17 commits（源码 8 files **+195/−70**，`System/` 零改动；总 diff 31 files +5376/−71）；离线物料 `out/pr/{patches×17, build-125-opt.bundle, evidence×4, PR.md}`；**建议 `--no-ff` 合并、不要 squash**（逐点可 revert）
-- **当前阻塞 / 待用户确认（阶段 4→5 门）**：是否把 `build-125-opt` 合并回上游/提交 PR；或继续阶段 5 下一 OP；或先补 EMU-03 V1/V3/V4/V5 视觉门禁
-- **下一步动作（候选）**：② 阶段 5 下一 OP（OP-007 需先回收 SRAM；OP-008 UI 堆/字符串批修；OP-002·OP-003 真机注入）；③ EMU-03 V1（鼠标点击生效性）、V3（帧 baseline diff 门禁）、V4（格式化镜像持久化）、V5（并入 EMU-02 入口）
+- **当前阻塞 / 待用户确认（阶段 4→5 门）**：是否把 `build-125-opt` 合并回上游/提交 PR；或继续阶段 5 下一 OP（建议 **OP-008**，设计待写）；EMU-03 视觉门禁已补 V1/V3，V2/V4/V5 未做
+- **EMU-03 V1/V3（2026-11-28 已完成）**：鼠标点击 F2 键帽中心 (160,483) 与键盘 F2 **帧 0 像素差异**（crop `22,190,553,425`，ratio 0.0000，串口 665 行/STATUS 11 与键盘同档）⇒ 点击注入生效；像素级 golden 门禁可用（`--golden-set/--update-golden/--max-diff-ratio/--diff-crop`，mismatch → verdict FAIL）；golden 在 `out/emu03/golden/desktop/`，证据 `out/emu03/runs/emu03-v3kbd`、`emu03-v1click`；详见 `audit/06-emu03-graphics-keys.md` §4.3
+- **下一步动作（候选）**：② 阶段 5 下一 OP（OP-007 需先回收 SRAM；**OP-008 UI 堆/字符串批修**——设计文档待写；OP-002·OP-003 真机注入）；③ EMU-03 V1b（其它点击坐标）、V2（按键映射）、V4（格式化镜像持久化）、V5（并入 EMU-02 入口）
 - **阶段 1 进度**：**T1 139/139（100%）、T2 356/356（100%）**；六批模块报告全部完成（`osloader-core.md`/`osloader-drivers.md`/`system-kernel.md`/`system-graphics.md`/`system-fs-apps.md`/`build-and-emu.md`）
 
 ---
@@ -193,9 +194,9 @@
 - **OP-003**：真机 psense 失败注入，确认写/擦错误链实际命中且返回失败。
 - **OP-004**：panic 面板人工触发（UND/DAB/VM OOM 路径），确认 `System Panic!` 与原因串正常显示。
 - **OP-005a**：队满注入的可复现脚本仍未完成；**计数器运行时读数已取得**（EMU-01 全链路 120 s，`SWI Queue MaxDepth:0` / `SWI Queue Drops:0`，各 2 次采样）；队满失败分支运行时行为仍未实测。
-- **OP-006**：V1 `reload_DFLPT_seg()==2`（E1）的真实触发频率与真机 DFLPT 段命中场景（TEMP 注入只模拟"标志残留"机制，非 E1 精确路径）；V2 队满概率/长时间 fault storm；V3 多任务并发下 `bool` 语义；V5 `VM_Unconscious` 是否返回；**正常路径计数器在 EMU-02 窗口内不可采样**（`vTask1` 每 ~30 s 的 `printTaskList` 被忙 guest 饿死，`start.c:133-145`），需 EMU-03/guest 空闲或真机读取。
+- **OP-006**：V1 `reload_DFLPT_seg()==2`（E1）的真实触发频率与真机 DFLPT 段命中场景（TEMP 注入只模拟"标志残留"机制，非 E1 精确路径）；V2 队满概率/长时间 fault storm；V3 多任务并发下 `bool` 语义；V5 `VM_Unconscious` 是否返回；**计数器采样已解决（OP-006b，`ff9408e`）**：`vBatteryMon`（`start.c:915-935`，每 3 s）追加 `PF Stats: E/P/D` 与 `Queue Stats: SWI MaxDepth/Drops/IO_Timeouts`，EMU-02 120 s 采到 24 次（E 0→573 与 Info 块一致）；`vTask1` 的 `printTaskList` 仍可能被饿死（`start.c:133-145`），故不再依赖它。
 - **通用**：**EMU-01 全链路已完成（2026-11-28）**（方法/证据：`audit/04-emu01-fullchain.md`；脚本与日志在仓库外 `out/phase4/emu01/`）：fixture / 上游 `af62335` / 本次 `4d75862` 三组均 boot 到 guest `SYSTEM STATUS`，`Virtual Memory Enable.`=1，panic/timeout/psense 全 0；5 个 OP 的运行时回归随之从 loader 引导段提升到 guest 全链路（USB/psense 注入/panic 面板/队满注入仍属真机或 EMU 专项）。
-- **验证链**：**EMU-02 统一入口已完成（2026-11-28）**（脚本 `out/emu02/emu02.ps1`，产物 `out/emu02/runs/<tag>/result.json`）：一条命令完成「构建 → 注入 → 限时运行 → 标记断言 → PASS/FAIL」；说明见 `audit/05-emu02-harness.md`。已知缺陷：PS 5.1 下 build 模式假失败（见该文件 §7-7），当前以「手工 clean build + `-SkipBuild`」绕行；本次 OP-006 的 A/B 即用此方式。
+- **验证链**：**EMU-02 统一入口已完成（2026-11-28）**（脚本 `out/emu02/emu02.ps1`，产物 `out/emu02/runs/<tag>/result.json`）：一条命令完成「构建 → 注入 → 限时运行 → 标记断言 → PASS/FAIL」；说明见 `audit/05-emu02-harness.md`。build 模式假失败已修复（2026-11-28，`Invoke-NativeToLog` 直读 stdout/stderr + 三重成败判定）；自测 `op006-buildfix`/`op006b-counters` 均 build.ok=true；详见该文件 §7-7。
 
 ---
 
@@ -205,5 +206,5 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `EMU-01` | 无头全链路冒烟：跑本次 loader + 本次 System 到 guest `SYSTEM STATUS`；采用“fixture NAND 镜像页 1984 注入”法，不改 EmuGII | **已完成 2026-11-28** | 三组 A/B/C 全链路通过（fixture/上游 `af62335`/本次 `4d75862`）；本次构建多输出 `Flash IO_Timeouts:0`、`SWI Queue MaxDepth:0`、`SWI Queue Drops:0`，panic/timeout/psense 全 0；方法见 `audit/04-emu01-fullchain.md` | `—`（仅 audit 文档；源码/模拟器零改动） |
 | `EMU-02` | 统一验证入口：构建 → 注入 → 限时冒烟 → 关键日志断言 → 机器可读结果（`result.json` + 单行 `RESULT`） | **已完成 2026-11-28** | 入口 `out/emu02/emu02.ps1`（仓库外）；自测两条均 PASS（仅运行时 95 行串口 / 含构建 13 s、0 error / 0 warning），断言覆盖 Booting/SystemBooting/SYSTEM STATUS/VM Enable 与 panic/timeout/psense 零值；说明见 `audit/05-emu02-harness.md` | `—`（仅 audit 文档与仓外脚本；源码/模拟器零改动） |
-| `EMU-03` | 图形/按键自动化：LCD 截图与按键注入，支撑图形层视觉回归 | **已批准，待批次 4/6 实施** | — | — |
+| `EMU-03` | 图形/按键自动化：LCD 截图 + 按键/点击注入 + 像素 golden 门禁，支撑图形层视觉回归 | **部分完成 2026-11-28**：V1（鼠标点击生效性）、V3（帧 baseline diff 门禁）已完成；V2（按键映射）/V4（镜像持久化）/V5（并入 EMU-02）未做 | V1：点击 F2 键帽 ≡ 键盘 F2（0 像素差异）；V3：golden `desktop` 3 帧、mismatch→FAIL；方法见 `audit/06-emu03-graphics-keys.md` §4.3 | `—`（仅 audit 文档与仓外脚本；源码/模拟器零改动） |
 | `EMU-04` | EmuGII 外部修改（`stmp3770_lcdif.c`）登记与基线还原策略 | **已完成登记**（`out/phase0/emugii-local-diff.patch`） | — | — |
