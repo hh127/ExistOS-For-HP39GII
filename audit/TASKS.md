@@ -7,14 +7,14 @@
 
 ## 当前状态
 
-- **当前分支 / Commit**：`build-125-opt` / `fe31f60`（集成分支，已包含阶段 4 的 5 个 OP + OP-006 + OP-006b + EMU-02/03 + PR 物料；`tag build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动）
-- **当前所处阶段**：**阶段 4→5 门（评审就绪）**——选项①「整理 PR 物料」已完成（2026-11-28）：PR 正文 `audit/07-pr-build-125-opt.md`，离线物料在 `D:\github\HP39GLL\out\pr\`（16 个 patch、`build-125-opt.bundle`、4 份 evidence JSON）
+- **当前分支 / Commit**：`build-125-opt` / `59062e1`（集成分支，已包含阶段 4 的 5 个 OP + OP-006 + OP-006b + EMU-01/02/03 + PR 物料；`tag build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动）
+- **当前所处阶段**：**阶段 5 —— OP-006/006b 已完成；OP-008 阶段 3 设计完成，待阶段门批准**（2026-11-28）。选项①「整理 PR 物料」已完成：PR 正文 `audit/07-pr-build-125-opt.md`，离线物料在 `D:\github\HP39GLL\out\pr\`（patches、`build-125-opt.bundle`、4 份 evidence JSON）
 - **合并记录（2026-11-28 步骤①）**：`build-125-opt` 由 `4eccca0` 快进至 `77d66a3`（后追加 `ff9408e`/`ef16a92`/`e66ab9a`/`8884ab5`/`03bde63`）；6 个 `opt/op-*` 中 **5 个审计分支**（op-001 / op-002-003 / op-004 / op-005a / op-006）均已是祖先并包含；**`opt/from-build125`（tip `03be4ba`，早期 devkit/perf-boot 实验，含 `devkit/setup-*.ps1` 等 43 文件差异）与本审计无关，未并入**（其 `devkit/` 脚本仅作 EMU-03 只读参考，存于 `out/emu03/ref/`）
 - **最终门禁（2026-11-28，HEAD `03bde63`，删 `build/` 后 clean build）**：**0 error / 9 warning（=基线）**、12 s；`ExistOS.sys` 5,274,932 B（不变）、`rom.bin` 93,760 B、`OSLoader.sb` 93,984 B；EMU-02 `-Tag pr-validate-final` **PASS**（102 行、Booting 2 / SysBooting 1 / STATUS 1 / VMEnable 1、panic·timeout·psense·noSystem·interrupted 全 0、`git_dirty=false`）
 - **PR 范围**：17 commits（源码 8 files **+195/−70**，`System/` 零改动；总 diff 31 files +5376/−71）；离线物料 `out/pr/{patches×17, build-125-opt.bundle, evidence×4, PR.md}`；**建议 `--no-ff` 合并、不要 squash**（逐点可 revert）
-- **当前阻塞 / 待用户确认（阶段 4→5 门）**：是否把 `build-125-opt` 合并回上游/提交 PR；或继续阶段 5 下一 OP（建议 **OP-008**，设计待写）；EMU-03 视觉门禁已补 V1/V3，V2/V4/V5 未做
+- **当前阻塞 / 待用户确认（阶段 5 门）**：**OP-008 设计已就绪，等批准 D1–D5**（`audit/03-design-OP-008.md`）。建议：D1=目录项缓冲取 `FF_LFN_BUF+1`（256 B，与 FatFs 对齐）；D2=标题改走 %s 格式（不再当格式串）；D3=分配失败留在原页并 printf 一行；D4=非法 GBK 静默跳过；D5=超长路径截断 + printf
 - **EMU-03 V1/V3（2026-11-28 已完成）**：鼠标点击 F2 键帽中心 (160,483) 与键盘 F2 **帧 0 像素差异**（crop `22,190,553,425`，ratio 0.0000，串口 665 行/STATUS 11 与键盘同档）⇒ 点击注入生效；像素级 golden 门禁可用（`--golden-set/--update-golden/--max-diff-ratio/--diff-crop`，mismatch → verdict FAIL）；golden 在 `out/emu03/golden/desktop/`，证据 `out/emu03/runs/emu03-v3kbd`、`emu03-v1click`；详见 `audit/06-emu03-graphics-keys.md` §4.3
-- **下一步动作（候选）**：② 阶段 5 下一 OP（OP-007 需先回收 SRAM；**OP-008 UI 堆/字符串批修**——设计文档待写；OP-002·OP-003 真机注入）；③ EMU-03 V1b（其它点击坐标）、V2（按键映射）、V4（格式化镜像持久化）、V5（并入 EMU-02 入口）
+- **下一步动作（批准后）**：建 `opt/op-008-uicore-bounds` → commit-1 `UICore.h`（S1–S4/M1–M4）、commit-2 `UICore.cpp`（S5–S8/M5–M6，**GBK 字节级编辑**）→ clean build + EMU-02 PASS + **EMU-03 desktop golden match（C3，预期 0 差异）** → 回填设计 §11 与看板；另一候选：OP-007（需先回收 SRAM）、OP-002·OP-003 真机注入
 - **阶段 1 进度**：**T1 139/139（100%）、T2 356/356（100%）**；六批模块报告全部完成（`osloader-core.md`/`osloader-drivers.md`/`system-kernel.md`/`system-graphics.md`/`system-fs-apps.md`/`build-and-emu.md`）
 
 ---
@@ -174,6 +174,7 @@
 
 | 编号 | 简短标题 | 设计文档 | 改动文件（预计） | 状态 | 预期收益（估算） | Commit |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `OP-008` | UI 堆/字符串安全批修（复核 **8 条缺陷** S1–S8：标题 NUL 越界+未判空、标题作格式串、`vsprintf`+256 B 栈缓冲（长路径可溢出 ≤1791 B）、GBK 下标下溢/单侧上界、目录项 255 vs `FF_LFN_BUF+1`=256、路径/`getWholePath` 无界、进入目录 `strlen+1`+`strcat` 尾斜杠 **必然越界 1 B**、`getSuffix` 无界 `strncpy`） | `03-design-OP-008.md` | `System/graphics/UICore.h`、`System/graphics/UICore.cpp`（**GBK 编码**） | **设计完成，待阶段门批准（D1–D5）** | 消除 4 类可触发 UB + 2 处必然/潜在越界写；正常路径行为不变（EMU-03 golden 应 0 差异）；ROM 估 +200~400 B、SRAM 增 <100 B | — |
 | `OP-006` | 缺页标志出口统一收口清零（复核确认 **8 个**出入口，S1–S8，非仅 4 类） | `03-design-OP-006.md` | `vmMgr.c`、`vectors.c`、`llapi.c`、`start.c` | **已完成 2026-11-28（待验收）** | clean build 0 error/9 warning（零新增）、+53/−19；rom.bin 93,336→**93,580 B**、sb 93,808 B、sys 5,274,932 不变、text 91,440 / bss 390,644 / dec 484,188（SRAM 余 **40,100 B**）；**EMU-02 A/B PASS**（新 95 行 vs 基线 `3201337` 93 行，标记全一致、panic/timeout/psense=0）；**TEMP 机制注入**：强制标志残留 → guest 失去虚拟中断（205 行、`PageFault Entries:554`），还原后签名恢复（86 行/Info=0） | `84c93da` |
 
 **阶段 4 门禁（每个 OP 必做）**
