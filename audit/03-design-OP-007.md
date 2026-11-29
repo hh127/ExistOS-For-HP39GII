@@ -306,3 +306,65 @@ VROM 160→144（−16,384 − PageInfo −512）+ L2PTE SYS 段 −16,384 = 净
 - **OP-040（死代码/死区）**：GuiLite 0 B；`L2PTE SYS` 16,384 B 是唯一有量候选且单独不足；若先落地，可把本 OP 升级为 A3（VROM 160→144 + L2PTE）。
 - **OP-011（FTL_Sync 队列化）**：正交；M1 不改 FTL 路径；M3 会缩小 VM/FTL 并发窗口但不得与本 OP 合并提交。
 - **OP-006（已合并，vmMgr 临界区）**：M1 不改 `vmMgr.c`；M3 需重审其锁边界后另行设计。
+
+## 13. 实施记录（2026-11-29）
+
+> 分支 `opt/op-007-binbuf-decouple`（自 `build-125-opt` @ `8e13bf0`）；2 个固件 commit + 本文档 commit；TEMP 已清零。
+
+### 13.1 提交与 diff
+
+| commit | 内容 | 文件 / 行数 |
+| :--- | :--- | :--- |
+| `c2b2af6` | `msc: honour offset and short transfers on EDB cluster3 (OP-007 part 1)` | `msc_disk.c` +25/−13、`SystemConfig.h` +9；合计 34/13 |
+| `1054438` | `vm: give binBuf a private 32 KiB area, VROM cache 160->128 pages (OP-007 part 2)` | `start.c` +6/−7、`SystemConfig.h` +2/−2；合计 8/9 |
+| 本文档 | `docs: OP-007 implementation record` | `audit/03-design-OP-007.md`、`audit/TASKS.md` |
+
+设计预计 3 文件 +18/−15；实际 3 文件 **+42/−22**（增量主要来自 offset/短读写分支、注释与 `_Static_assert`）。
+
+### 13.2 改动明细（当前行号）
+
+- `SystemConfig.h`：新增 `MSC_EDB_DAT_FIRST_LBA 104` / `MSC_EDB_DAT_SECTORS 64` / `MSC_EDB_DAT_SECTOR_SIZE 512`，并加两条 `_Static_assert`（`CDC_BINMODE_BUFSIZE == 64*512`、`% PAGE_SIZE == 0`）；`TOTAL_MEM_PAGE 292→260`；`NUM_CACHEPAGE_VROM 160→128`（ZRAM 仍 = 260−128−40 = 92 页）。
+- `msc_disk.c`：EDB 读/写入口新增 `bufsize==0 || bufsize>2048 → -1` 防御；cluster3 读写改为 `off = 512*(lba−104)+offset`，拒 `offset>=512`、拒 `off>=CDC_BINMODE_BUFSIZE`，允许短读/短写并 `return n`（TinyUSB 自动续传余量）；LBA 判定改用 `MSC_EDB_DAT_*` 宏。
+- `start.c`：`binBuf` 由 `NULL` 改为指向 `static uint8_t binBufStorage[CDC_BINMODE_BUFSIZE] __attribute__((aligned(4)))`；删除 `RESETDBUF`/`BUFCHK` 两处 `VMMGR_GetCacheAddress()` 懒分配；PROGP 写 NAND 前新增 `mmu_clean_dcache((uint32_t)binBuf, CDC_BINMODE_BUFSIZE)`。
+
+链接布局实测（`arm-none-eabi-nm`）：`binBufStorage` 0x17834/0x8000、`CachePageTotal` 0x4c000/0x2a000（172,032 B）、`ZRAM` 0x34ddc/0x17000（94,208 B）、`CachePageInfoVROM` 0x3398c/0x1000；`binBufStorage` 与 `CachePageTotal`/`ZRAM` 不重叠。
+
+### 13.3 别名缺陷 A/B（TEMP 击打，已还原）
+
+TEMP：在 `vBatteryMon` 每 3 s（t≥30）把 32 KiB DAT 缓冲整体写 0xA5，并打印 buffer 地址；`TEMP_OP007_ALIAS=1` 时把 `binBuf` 指回 `VMMGR_GetCacheAddress()` 模拟旧实现，`=0` 时用私有静态区。
+
+| 变体 | tag | 窗口 | binBuf 地址 | 击打次数 | `Access Invalid` | panic | CreateUI | 串口行数 |
+| :--- | :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: |
+| A 旧别名 | `op007-tempA` | 130 s | `0x4c000`（CachePageTotal 基址） | 15 | **1**（`05050aaa`） | 0 | 1 | 387 |
+| B 私有区 | `op007-tempB` | 130 s | `0x17834`（binBufStorage） | 14 | **0** | 0 | 1 | 457 |
+
+结论：同一击打强度下，旧别名路径污染 guest 正在使用的 VROM 缓存页 → guest 访存异常；解耦后仅污染私有缓冲，guest 无异常。TEMP 已全部移除（`TEMP_OP007` 全仓命中 0）。
+
+### 13.4 门禁与尺寸（clean build，删 `build/` 后；基线 HEAD `8e13bf0`）
+
+- clean build：**0 error / 9 warning（=基线）** 13 s；
+- `rom.elf` text 94,058 / data 2,112 / bss 387,916 / **dec 484,086**（基线 484,190，**−104 B**）；
+- `rom.bin` **96,204**（基线 96,224，−20）、`OSLoader.sb` **96,432**（−16）、`ExistOS.sys` **5,277,124（不变，loader-only）**；
+- EMU-02 `op007-final`（120 s）：**PASS**，407 行，markers 全齐、panic·timeout·psense·noSystem·interrupted 全 0；
+- EMU-03 `op007-golden`（250 s，schedule `f2@142,200,230`，crop `22,190,553,409`）：**PASS**，t=200/230 `ratio=0.0000`（0/116,289），无 panic；
+- PF Stats A/B（120 s）：基线 `VRAM:384 VROM:284` → `VRAM:306 VROM:286`（VROM 仅 +2，未见明显回归；重负载仍待真机 V2）。
+
+### 13.5 与设计的偏差
+
+1. **RAM 净收益 −104 B，非预估 −1,024 B**：三项尺寸变化本应为 −32,768（CachePageTotal）−1,024（PageInfoVROM）+32,768（binBufStorage）= −1,024，但实测 bss 只降 84 B，差 920 B 来自链接器 `.bss` 对齐/填充（`CachePageTotal` 仍 1,024 对齐、`binBufStorage` 4 对齐，段间出现新 padding）。登记 **V13**（待复核：用 `-Wl,--print-memory-usage` 或 map 文件定位 padding；不影响功能与 VM 布局）。
+2. 设计 M5-1/M5-2 的「短读/短写」语义按设计实现；额外在读写入口加了 `bufsize` 上界防御（+2 行）。
+3. 设计 R3 的 `mmu_clean_dcache` 已按 §M1 加在 PROGP 前；BUFCHK/MKNCB 等其它 NAND 缓冲未改（V4 不变）。
+
+### 13.6 V 条目更新
+
+- V2（VROM 128 对缺页影响）→ 启动/空闲 120 s 仅 +2 次（284→286），**未观察到回归**；重负载（KhiCAS/绘图）待真机；
+- V7（`_Static_assert` 可用性）→ **已答**：GCC 10.3 在当前 flag 下编译通过；
+- V11（4 B 对齐满足 GPMI DMA）→ 静态区 `aligned(4)`，EMU 下 PROGP 路径无异常（真机 V5 仍待）；
+- V12（`rom.bin`/`sb` 变化量）→ 见 §13.4；
+- V1/V8（运行时堆、判空可否删）→ 未测/按设计保留判空，最小 diff；
+- 新增 **V13**（`.bss` 对齐 padding 920 B 待解释）。
+
+### 13.7 回滚
+
+`git revert 1054438 c2b2af6`（或反向顺序）即可整体回退；两块改动相互独立：part 1（offset/短读写/断言）可单独保留，part 2（RAM 布局）可单独回退。
+
