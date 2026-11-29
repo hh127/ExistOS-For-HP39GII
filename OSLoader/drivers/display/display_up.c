@@ -41,6 +41,10 @@ static uint32_t Last_DispIndicatorBit = 0, Last_DispBatteryBit = 0;
 volatile uint32_t g_disp_drop_cnt = 0;
 volatile uint32_t g_disp_wait_to_cnt = 0;
 volatile uint32_t g_disp_max_pending = 0;
+/* OP-032: guest display flush traffic (counted on the SWI path, sampled by start.c). */
+volatile uint32_t g_flush_swi_cnt = 0;
+volatile uint32_t g_flush_bytes = 0;
+volatile uint32_t g_flush_rect_max = 0;
 static volatile bool disp_suspended = false;
 static volatile uint32_t disp_in_flight = 0;
 #define DISP_SEND_TIMEOUT_MS 100

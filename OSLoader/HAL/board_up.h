@@ -9,6 +9,7 @@ uint64_t nsToCycles(uint64_t nstime, uint64_t period, uint64_t min) ;
 
 bool driverWaitTrueF(bool (*f)(), TickType_t timeout);
 bool driverWaitFalseF(bool (*f)(), TickType_t timeout);
+extern volatile uint32_t g_lcd_wait_to_cnt;
 
 void portBoardInit(void);
 void portDelayus(uint32_t us);

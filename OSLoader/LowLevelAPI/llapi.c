@@ -510,6 +510,13 @@ void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
                 if ((bufSize <= 0) || (bufSize > 33 * 1024)) {
                     break;
                 }
+
+                /* OP-032: single counting point for guest display bandwidth. */
+                g_flush_swi_cnt++;
+                g_flush_bytes += (uint32_t)bufSize;
+                if ((uint32_t)bufSize > g_flush_rect_max) {
+                    g_flush_rect_max = (uint32_t)bufSize;
+                }
                 
                 //portDispFlushAreaBuf(x0, y0, x1, y1, (uint8_t *)vrambuf);
                 /* OP-009: synchronous flush keeps the guest buffer valid until copied. */

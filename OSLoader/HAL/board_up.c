@@ -14,6 +14,9 @@
 
 #include "../debug.h"
 
+/* OP-032: count panel wait timeouts (semantics: true = condition met, false = timeout). */
+volatile uint32_t g_lcd_wait_to_cnt = 0;
+
 bool driverWaitTrueF(bool (*f)(), TickType_t timeout)
 {
     while(((*f)()) == false)
@@ -26,11 +29,12 @@ bool driverWaitTrueF(bool (*f)(), TickType_t timeout)
             {
                 timeout -= 1;
             }else{
-                return true;
+                g_lcd_wait_to_cnt++;
+                return false;
             }
         }
     }
-    return false;
+    return true;
 }
 
 bool driverWaitFalseF(bool (*f)(), TickType_t timeout)
@@ -45,11 +49,12 @@ bool driverWaitFalseF(bool (*f)(), TickType_t timeout)
             {
                 timeout -= 1;
             }else{
-                return true;
+                g_lcd_wait_to_cnt++;
+                return false;
             }
         }
     }
-    return false;
+    return true;
 }
 
 void boardInit(void)

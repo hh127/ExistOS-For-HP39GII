@@ -392,53 +392,57 @@ void portDispSetIndicate(int indicateBit, int batteryBit) {
     LCDIF_CMD8(0x2B);
     LCDIF_DAT32(BigEnd16(sy) | BigEnd16(ey) << 16);
 
-    LCDIF_CMD8(0x2C);
-
     for (int y = sy; y < ey; y++) {
+        uint8_t rowbuf[86];
         for (int x = sx; x < ex; x++) {
+            uint8_t v;
 
             switch (x) {
             case 84: // Battery Box
-                LCDIF_DAT8(0);
+                v = 0;
                 break;
             case 76: // Battery 1st Indication
-                LCDIF_DAT8((setBat >> 0) & 1 ? 0 : 0xFF);
+                v = (setBat >> 0) & 1 ? 0 : 0xFF;
                 break;
             case 75: // Battery 3rd Indication
-                LCDIF_DAT8((setBat >> 2) & 1 ? 0 : 0xFF);
+                v = (setBat >> 2) & 1 ? 0 : 0xFF;
                 break;
             case 77: // Battery 2rd Indication
-                LCDIF_DAT8((setBat >> 1) & 1 ? 0 : 0xFF);
+                v = (setBat >> 1) & 1 ? 0 : 0xFF;
                 break;
             case 78: // Battery 4th Indication
-                LCDIF_DAT8((setBat >> 3) & 1 ? 0 : 0xFF);
+                v = (setBat >> 3) & 1 ? 0 : 0xFF;
                 break;
             case 10: // A..Z
-                LCDIF_DAT8((setbit >> 2) & 1 ? 0 : 0xFF);
+                v = (setbit >> 2) & 1 ? 0 : 0xFF;
                 break;
             case 28: // TX
-                LCDIF_DAT8((setbit >> 5) & 1 ? 0 : 0xFF);
+                v = (setbit >> 5) & 1 ? 0 : 0xFF;
                 break;
             case 37: // Left
-                LCDIF_DAT8((setbit >> 0) & 1 ? 0 : 0xFF);
+                v = (setbit >> 0) & 1 ? 0 : 0xFF;
                 break;
             case 44: // a..z
-                LCDIF_DAT8((setbit >> 3) & 1 ? 0 : 0xFF);
+                v = (setbit >> 3) & 1 ? 0 : 0xFF;
                 break;
             case 50: // RX
-                LCDIF_DAT8((setbit >> 6) & 1 ? 0 : 0xFF);
+                v = (setbit >> 6) & 1 ? 0 : 0xFF;
                 break;
             case 64: // Right
-                LCDIF_DAT8((setbit >> 1) & 1 ? 0 : 0xFF);
+                v = (setbit >> 1) & 1 ? 0 : 0xFF;
                 break;
             case 82: // Busy
-                LCDIF_DAT8((setbit >> 4) & 1 ? 0 : 0xFF);
+                v = (setbit >> 4) & 1 ? 0 : 0xFF;
                 break;
 
             default:
-                LCDIF_DAT8(0xFF);
+                v = 0xFF;
             }
+            rowbuf[x] = v;
         }
+        /* OP-032: one 0x2C + one bulk data write per row instead of 86 single-byte writes. */
+        LCDIF_CMD8(0x2C);
+        LCDIF_WriteDAT(rowbuf, ex - sx);
     }
 }
 
