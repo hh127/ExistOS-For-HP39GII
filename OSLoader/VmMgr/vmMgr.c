@@ -135,6 +135,14 @@ uint32_t g_pagefault_enter_cnt = 0;          /* OP-006: faults dequeued by vmMgr
 uint32_t g_pagefault_panic_cnt = 0;          /* OP-006: exits that ended in VM_Unconscious */
 volatile uint32_t g_pagefault_drop_cnt = 0;  /* OP-006: ISR queue-full drops (written from ISR) */
 
+#if OP039_ENABLE
+/* OP-039: ZRAM/swap observability. */
+volatile uint32_t g_zram_oom_cnt = 0;        /* tlsf_realloc failures (save path) */
+volatile uint32_t g_zram_oom_panic_cnt = 0;  /* save path OOM ended in pagefault_fail */
+volatile uint32_t g_swap_out_cnt = 0;        /* pages written to the swap area */
+volatile uint32_t g_swap_in_cnt = 0;         /* pages read back from the swap area */
+#endif
+
 extern volatile bool g_vm_in_pagefault;
 extern volatile uint32_t g_pagefault_drop_cnt;
 
@@ -398,6 +406,9 @@ static inline int save_cache_page(CachePageInfo_t *cache_page) {
             {
                 memcpy((void *)ZRAMAddress_Tab[ind], (void *)compress_buffer, sz );
             }else{
+#if OP039_ENABLE
+                g_zram_oom_cnt++;
+#endif
                 printf("ZRAM OOM!\n");
                 return -2;
             }
@@ -416,6 +427,9 @@ static inline int save_cache_page(CachePageInfo_t *cache_page) {
             {
                 memcpy((void *)ZRAMAddress_Tab[ind], (void *)compress_buffer, sz );
             }else{
+#if OP039_ENABLE
+                g_zram_oom_cnt++;
+#endif
                 printf("ZRAM OOM!\n");
                 return -2;
             }
@@ -430,6 +444,9 @@ static inline int save_cache_page(CachePageInfo_t *cache_page) {
         } else {
             // printf("TO SWAP AREA\n");
             if (mem_swap_enable) {
+#if OP039_ENABLE
+                g_swap_out_cnt++;
+#endif
                 FTL_ReadSector(cache_page->onSector, 1, (uint8_t *)compress_buffer);
                 memcpy((void *)((uint32_t)compress_buffer + cache_page->sectorOffset), (uint8_t *)cache_page->PageOnPhyAddr, PAGE_SIZE);
                 FTL_WriteSector(cache_page->onSector, 1, (uint8_t *)compress_buffer);
@@ -760,6 +777,9 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
                         int ret = save_cache_page((CachePageInfo_t *)CachePageVRAMCur);
                         if(ret == -2)
                         {
+#if OP039_ENABLE
+                            g_zram_oom_panic_cnt++;
+#endif
                             currentFault.FSR = FSR_ZRAM_OOM;
                             pagefault_fail(&currentFault, "ZRAM OUT OF MEMORY");
                             break;
@@ -819,6 +839,9 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
                             }
                         } else {
                             if (mem_swap_enable) {
+#if OP039_ENABLE
+                                g_swap_in_cnt++;
+#endif
                                 FTL_ReadSector(CachePageVRAMCur->onSector, 1, (uint8_t *)compress_buffer);
                                 memcpy((uint8_t *)CachePageVRAMCur->PageOnPhyAddr, (void *)((uint32_t)compress_buffer + CachePageVRAMCur->sectorOffset), PAGE_SIZE);
 

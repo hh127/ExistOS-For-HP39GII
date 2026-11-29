@@ -137,15 +137,31 @@ void vm_set_irq_num(uint32_t IRQNum, uint32_t r1, uint32_t r2, uint32_t r3)
     pRegFram[3] = r3;
 }
 
+#if OP039_ENABLE
+/* OP-039: interrupt forwarding observability (tick generation/skips, LLIRQ peak). */
+volatile uint32_t g_tick_gen_cnt = 0;
+volatile uint32_t g_tick_skip_cnt = 0;
+volatile uint32_t g_llirq_max_depth = 0;
+volatile uint32_t g_llirq_reset_drop = 0;
+#endif
+
 void tickTimer(TimerHandle_t xTimer) {
 
     LLIRQ_Info_t curIRQ;
     // if ((eTaskStateGet(vm_sys) == eReady))
     {
+#if OP039_ENABLE
+        g_tick_gen_cnt++;
+#endif
         if (vm_enable_irq) {
             curIRQ.IRQNum = LL_IRQ_TIMER;
             xQueueSend(LLIRQ_Queue, &curIRQ, portMAX_DELAY);
         }
+#if OP039_ENABLE
+        else {
+            g_tick_skip_cnt++;
+        }
+#endif
     }
 }
 /*
@@ -210,6 +226,14 @@ void LLIRQ_task(void *pvParameters) {
     //vTaskDelay(pdMS_TO_TICKS(100));
     for (;;) {
         while (xQueueReceive(LLIRQ_Queue, &curIRQ, portMAX_DELAY) == pdTRUE) {
+#if OP039_ENABLE
+            {
+                UBaseType_t qdepth = uxQueueMessagesWaiting(LLIRQ_Queue);
+                if (qdepth > g_llirq_max_depth) {
+                    g_llirq_max_depth = qdepth;
+                }
+            }
+#endif
             //vTaskSuspendAll();
             /*
             vTaskEnterCritical();
@@ -264,6 +288,9 @@ bool LLIRQ_enable(bool enable) {
 
 void LLIRQ_ClearIRQs() {
     if (LLIRQ_Queue) {
+#if OP039_ENABLE
+        g_llirq_reset_drop += (uint32_t)uxQueueMessagesWaiting(LLIRQ_Queue);
+#endif
         xQueueReset(LLIRQ_Queue);
     }
 }
