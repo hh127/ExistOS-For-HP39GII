@@ -476,7 +476,9 @@ unsigned char blockChksum(char *block, unsigned int blockSize) {
 }
 
 bool transBinMode = false;
-char *binBuf = NULL;
+// OP-007: 32 KiB DAT staging area, private .bss (was an alias of VMMGR_GetCacheAddress())
+static uint8_t binBufStorage[CDC_BINMODE_BUFSIZE] __attribute__((aligned(4)));
+char *binBuf = (char *)binBufStorage;
 uint32_t cdcBlockCnt;
 void MscSetCmd(const char *cmd);
 void mkSTMPNandStructure(uint32_t OLStartBlock, uint32_t OLPages);
@@ -500,9 +502,6 @@ void parseCDCCommand(char *cmd) {
 
     if (strcmp(cmd, "RESETDBUF") == 0) {
 
-        if (binBuf == NULL) {
-            binBuf = (char *)VMMGR_GetCacheAddress();
-        }
         printf("REC DATA BUF.\n");
         memset(binBuf, 0xFF, CDC_BINMODE_BUFSIZE);
         MscSetCmd("READY\n");
@@ -512,9 +511,6 @@ void parseCDCCommand(char *cmd) {
 
     if (strcmp(cmd, "BUFCHK") == 0) {
         uint8_t chk;
-        if (binBuf == NULL) {
-            binBuf = (char *)VMMGR_GetCacheAddress();
-        }
         char res[16];
 
         chk = blockChksum(binBuf, CDC_BINMODE_BUFSIZE);
@@ -554,6 +550,8 @@ void parseCDCCommand(char *cmd) {
             mtbuff[5] = 0x50; // P
         }
 
+        // OP-007: NAND programming hands this buffer to APBH DMA, clean dirty cache lines first
+        mmu_clean_dcache((uint32_t)binBuf, CDC_BINMODE_BUFSIZE);
         for (int i = 0; i < CDC_BINMODE_BUFSIZE / 2048; i++) {
             if (wrMeta) {
                 MTD_WritePhyPageWithMeta(prog_page + i, 6, (uint8_t *)&binBuf[i * 2048], mtbuff);
@@ -942,6 +940,7 @@ void get_cpu_info() {
     printf("Cache LOCK:%08lx\n", val);
 }
 */
+
 
 void vBatteryMon(void *__n) {
 
