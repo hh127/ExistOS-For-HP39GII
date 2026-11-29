@@ -507,3 +507,73 @@ git checkout <C1-sha>^ -- OSLoader/VmMgr/vmMgr.c OSLoader/Config/SystemConfig.h 
 1. 用 `git revert 9281348` 恢复本设计代码后，必须**先**在 `opt/op-010b-*` 上定位根因（优先审 `save_cache_page` 三态读/写与 `zram_swap_overflow` 的槽位释放顺序、`ZRAMAddress_Tab` 空槽/标记混用），再逐 M 二分（M1 → M2 → M3 → 加载分支）。
 2. 门禁增补：除 EMU-02 外，**必须**跑 EMU-03 golden（`ratio ≤ 0.005` 且 `Access Invalid` 计数 0、`Create UI Display.` ≥1）；EMU-02 只断言串口标记，**不能**发现此类 guest panic（本轮教训）。
 3. 回滚方案不变：`git revert <新 commit>`；宏开关仍可软关。
+
+## 15. 实施记录：OP-010b 根因修复（2026-11-29）
+
+> 本节记录 §14 回退后的定位与修复。分支 `opt/op-010b-zram-fix`（自 `fb1b753`），固件 `aa80359` + 本文档 commit。
+
+### 15.1 根因（file:line）
+
+OP-010 的槽位标志位假设 TLSF 返回块指针 **8 字节对齐**，据此用 `slot & ~7u` 取真实指针；但本仓库 TLSF 只保证 **word（4 B）对齐**：
+
+- `OSLoader/VmMgr/tlsf/tlsf.c:129`：`#define BLOCK_ALIGN (sizeof(void*) * 2)`（8）
+- `OSLoader/VmMgr/tlsf/tlsf.c:140`：`BHDR_OVERHEAD = sizeof(bhdr_t) - MIN_BLOCK_SIZE`
+- `OSLoader/VmMgr/tlsf/tlsf.c:191-201`：`bhdr_t` 含 `prev_hdr`、`size` 与 `union { free_ptr; uint8_t buffer[1]; }`，`buffer` 相对块头偏移 8 → 返回给用户的指针 = 块头 + 8，**低 3 位由 `prev_hdr`/`size` 决定，不保证 bit2=0**
+- `OSLoader/VmMgr/tlsf/tlsf.c:469`：`mem_pool must be aligned to a word`（只要求 pool 起点 word 对齐）
+- 块大小按 `ROUNDUP_SIZE` 8 对齐 ⇒ 指针低 2 位恒 0，**bit2 可随 pool 起点/块头偏移为 1**
+- `OSLoader/VmMgr/vmMgr.c:95`：`uint8_t ZRAM[ZRAM_SIZE];` 原无对齐属性，pool 起点为链接器给出的任意地址
+- `OSLoader/VmMgr/vmMgr.c` 的 `#define ZRAM_SLOT_MASK (~7u)` 因此会篡改一半左右的真实块指针
+
+后果：错误指针传给 `tlsf_realloc(old, sz)` → TLSF 块头被改写 → 堆/页内容损坏 → guest 取到坏页 → `Access Invalid Address:01006c06` → `System Panic![MEMORY UNMAP]`。这解释了 §14 的「guest 二进制不变、仅 loader 改动触发 panic」以及 EMU-02 串口断言无法发现（panic 发生在 guest UI 启动后）。
+
+### 15.2 修复（最小改动）
+
+1. `ZRAM_SLOT_MASK` 由 `~7u` 改为 `~3u`（只用低 2 位：`0`=空闲、`1`=swap 占位、`ptr|2`=原页直存，4 B 对齐下 bit0/bit1 仍恒 0，语义不变）；
+2. `ZRAM` 数组显式 `__attribute__((aligned(4)))`，并加注释锁定「TLSF 仅 word 对齐」这一前提；
+3. 槽位编码注释同步改写（低 2 位、4 B 对齐、误用 `~7u` 的后果）；
+4. 其余 OP-010 逻辑（M1 事务化 / M2 直存 / M3 溢出 / M4 错误码与计数 / M6 压缩率）与 `SystemConfig.h`、`vmMgr.h`、`start.c` 改动**保持不变**。
+
+固件 diff：4 文件 **+187/−24**（`SystemConfig.h` +18、`vmMgr.h` +3、`vmMgr.c` +150/−18、`start.c` +16/−6）。
+
+### 15.3 A/B/C 证据（EMU-02 串口断言，仓外 `out/emu02/runs/op010b-*`）
+
+| tag | 构建 | 窗口 | 行数 | panic | Access Invalid | CreateUI | 关键计数 |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+| `op010b-fixed` | 修复后 | 130 s | 451 | 0 | 0 | 1 | ZRAM 3224→21624、Cr:21%、Peak:21624 |
+| `op010b-tempA` | TEMP 掩码回 `~7u` | 130 s | 345 | 1 | **1**（`01006c06`） | 0 | ZRAM 卡 4256 → 复现缺陷 |
+| `op010b-tempB` | 修复 + 强制不可压缩 + 池/24 | 150 s | 528 | 0 | 0 | 1 | `SwpOut:134 SwpIn:119 RFail:134 Cr:112%`（M3 溢出往返健康） |
+| `op010b-tempC` | 修复 + 强制不可压缩（满池） | 140 s | 533 | 0 | 0 | 1 | `Raw:152 RFail:0`、ZRAM 87848/94208（M2 直存健康） |
+
+TEMP B/C 的注入手段：在 MINILZO 成功后临时覆盖 `sz = PAGE_SIZE + 64 + 3 + 64`（1155 > `ZRAM_RAW_THRESHOLD`，走直存/溢出），并用 `init_memory_pool(sizeof(ZRAM) / 24, ZRAM)` 缩池制造池满；提交前已全部移除（`TEMP_OP010B` 全仓命中 0）。
+
+### 15.4 门禁（clean build，删 `build/` 后；HEAD 修复前 `fb1b753`）
+
+- clean build：**0 error / 9 warning（=基线）** 13 s；
+- `rom.elf` text **94,082** / data 2,108 / bss 388,000 / **dec 484,190（基线 484,189，+1）**；
+- `rom.bin` **96,224**（基线 95,648，+576）、`OSLoader.sb` **96,448**、`ExistOS.sys` **5,277,124（不变，loader-only 改动）**；
+- EMU-02 `op010b-final`（120 s）：**PASS**，406 行，`Create UI Display.`=1、`Access Invalid`=0、panic/timeout/psense/noSystem/interrupted 全 0，`Mem Stats: HeapMin:9492 ZRAM:22056/94208 Cr:21% ZOOM:0 ZOOMp:0 SwpOut:0 SwpIn:0 Raw:0 RFail:0 Peak:22056`；
+- EMU-03 `op010b-golden`（250 s，schedule `f2@142,200,230`，crop `22,190,553,409`，`--key-hold-ms 600`）：**PASS**，t=200/230 均 `ratio=0.0000`（changed 0/116,289），markers 全 0 错误。
+
+### 15.5 偏差与发现
+
+1. 设计 §11 原定 2 个 commit（C1 语义/C2 计数），实际以 **1 个固件 commit** 重放 OP-010 并含掩码修复（同文件 hunk 交错，拆分会引入索引重建风险）；
+2. `rom.elf` text +577 与 bss −576 恰好抵消（dec +1），原因未查明，与 §13 记录的 −440 现象同类，登记 **V15**（待验证：链接器 section 布局/常量池搬移；RAM 总量不变）；
+3. M2/M3 在自然负载下不触发（guest 页压缩到 ~21–31%），故用 TEMP 强制路径取证（B/C）；真实掉电下的 swap 溢出写放大仍待真机（V5 不变）。
+
+### 15.6 V 条目更新
+
+- V1（溢出路径正确性）→ **已答**（TEMP B：134 次写 + 119 次读回、panic 0）；
+- V2（原页直存正确性）→ **已答**（TEMP C：Raw 152、RFail 0、CreateUI 1）；
+- V11（新 FSR 8/9/10 无人解析）→ 维持已答（guest `System/` 无解析）；
+- V5（真机掉电窗口）→ 仍待真机；新增 **V15**（text/bss 抵消待解释）。
+
+### 15.7 回滚
+
+`git revert aa80359`（固件）与本文档 commit 即可整体回退到 `fb1b753`；`ZRAM_DIRECT_STORE=0` / `ZRAM_SWAP_OVERFLOW=0` 可在不改代码的情况下软关直存与溢出。
+
+### 15.8 教训
+
+1. 低位标志指针编码必须按分配器的**真实**对齐保证取值（本仓库 TLSF 是 word，不是 8 B）；
+2. EMU-02 只断言串口标记，**不能**发现 guest 级 panic/图形异常；OP-010 类 loader 改动必须同时跑 EMU-03 golden（`ratio≤0.005` + `Access Invalid`=0 + `Create UI Display.`≥1）；
+3. 「EMU-02 PASS」不等于「guest UI 可用」，本轮由 golden 才暴露。
+
