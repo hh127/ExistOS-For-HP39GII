@@ -421,3 +421,66 @@ git checkout <C1-sha>^ -- OSLoader/VmMgr/vmMgr.c OSLoader/Config/SystemConfig.h 
 - **OP-033（缺页与页表性能，`02-summary.md:157`）**：OP-033 会改 `vmMgr_task` 的 TLB flush 批量化、VRAM 页查找哈希化（`:335-344`）、整扇区读（`mtd_up.c:339-341`）、首次写双缺页。本 OP 只在 `save_cache_page`/load 增加分支与一次 FTL 往返，与 OP-033 **同文件、不同函数段**，但都改 `vmMgr_task` 框架 → 建议 **OP-010 先合，OP-033 在其上 rebase**；OP-033 的"首次写不再双缺页"会减少 dirty 页产生，间接降低本 OP 的溢出频率（正向叠加）。
 - **OP-036（KhiCAS 内存收敛，`02-summary.md:160`）**：OP-036 回收 guest 侧 32,512 B 闲置虚屏与 96 KB 栈语义，减少 guest 实际触及/写 dirty 的 VRAM 页数 → 直接降低 ZRAM 稳态占用与溢出概率，是本 OP 的**正向上游**；但字节不进入 loader 的 92 KiB 池（跨地址空间），因此**不能替代 D6 的容量决策**。二者可并行实施，收益用同一组指标衡量（`ZRAM peak_used`、`swapout`、`Compression_rate`）。
 - **附带**：与 **OP-026**（堆三口径 200/160/276 KiB）强耦合——guest 当前认为有 276 KiB（`llapi.c:633` 返回 `ZRAM_COMPRESSED_SIZE`，guest `main.c:171-174,184-186` 取 max），这是 §1.3 中 OOM 的主要放大器；OP-026 落地后本 OP 的容量表（§2.2）需按 200 页重算（200×352=70,400 B，3:1 才真正成立）。
+
+---
+
+## 13. 实施记录（阶段 4，2026-11-29）
+
+**分支/提交**：`opt/op-010-zram-oom` 从 `build-125-opt` `801dd16` 切出；固件 commit **`8ded3af`**（`vm: make ZRAM writeback transactional with direct-store and swap overflow (OP-010)`，4 文件 **+182/−23**）；本记录随后单独 docs commit。合并方式 `git merge --ff-only` 回 `build-125-opt`。
+
+**与 §11 的偏差（已接受）**：原计划 C1（机制）/C2（计数+统计）两个 commit；实际合为**单个固件 commit**。原因：M1–M6 在 `vmMgr.c` 内的 hunk 交错，拆分需多次重建索引并再次触发 CRLF 整文件 diff 风险（OP-039 已踩坑），而用户规则允许每 OP 1–2 commit；文档 commit 仍与固件严格分离。提交边界表按实测修正为 4 文件（含 `vmMgr.h`）。
+
+**落地清单（`git diff --cached --numstat` 实测）**
+
+| 文件 | +/− | 实现内容 |
+| :--- | :--- | :--- |
+| `OSLoader/Config/SystemConfig.h` | +18/−0 | M5 配置：`ZRAM_DIRECT_STORE=1`、`ZRAM_RAW_THRESHOLD=PAGE_SIZE`、`ZRAM_SWAP_OVERFLOW=1`、`ZRAM_SWAP_SECTOR_BASE=0`；`#error` 校验 `VM_RAM_SIZE/PAGE_SIZE <= FLASH_FTL_DATA_SECTOR`、阈值 >0 且 ≤ `VM_RAM_SIZE` |
+| `OSLoader/VmMgr/vmMgr.h` | +3/−0 | FSR 8 `FSR_ZRAM_OVERFLOW_FAIL`、9 `FSR_LZO_FAIL`、10 `FSR_SWAP_IO_ERR` |
+| `OSLoader/VmMgr/vmMgr.c` | +145/−17 | M1 事务化（`old=slot&MASK`、`nblk=tlsf_realloc(old,sz)` 成功后才落槽；LZO 失败 `return -5` 取代 `while(1)`）；M2 直存（`sz>=ZRAM_RAW_THRESHOLD` → `tlsf_malloc(PAGE_SIZE)`+memcpy+`slot\|ZRAM_SLOT_RAW`，失败转 M3 或 `-2`）；M3 `zram_swap_overflow()`（先 `FTL_ReadSector`/memcpy/`FTL_WriteSector` RMW，成功后才 `tlsf_free`，槽位 `ZRAM_SLOT_SWAP`，失败 `-4`）；load 侧三态分支（`ZRAM_SLOT_SWAP`→FTL 读回，失败 `-6`；`slot&ZRAM_SLOT_RAW`→memcpy；否则 LZO 解压）；新增 `g_zram_raw_cnt`/`g_zram_realloc_fail_cnt`/`g_zram_peak_used`/`g_mem_cr_samples`，沿用 OP-039 的 `g_zram_oom_cnt`/`g_swap_out_cnt`/`g_swap_in_cnt`；caller 新增 `-4/-5/-6` 分支映射到 FSR 8/9/10 |
+| `OSLoader/start.c` | +16/−6 | M6 压缩率改为按 `g_mem_cr_samples` **有效样本**求均值（旧实现恒除 16）；`Mem Stats` 行尾追加 `Raw:%lu RFail:%lu Peak:%lu` |
+
+**M4 输出口径偏差**：设计写"新增 `ZRAM Stats` 行"；实作并入既有 `Mem Stats` 行尾（同一 3 s 打印点，避免再加一行串口带宽），字段：`ZRAM:used/total Cr:%% ZOOM: ZOOMp: SwpOut: SwpIn: Raw: RFail: Peak:`。
+
+**TEMP A/B/C（已全部还原：源码 `TEMP_OP010|TEMP OVF` 命中 0，`git diff` 4 文件为最终版）**
+- 手段：TEMP 注入 `sz=PAGE_SIZE+64+3+64`（1,155 B，模拟 LZO 最坏不可压缩页）+ `init_memory_pool(sizeof(ZRAM)/DIV, ZRAM)` 缩池；DIV=24（DIV=8 时 130 s 仅 3 次脏页写回，不足以触发 OOM；另 80–100 s 的运行尚未到首次写回，不能当挂死）。
+- **A 基线（两宏=0）** tag `op010-tempA2`（100 s）：`ZRAM OUT OF MEMORY`；`ZOOM:1 ZOOMp:1 RFail:1 SwpOut:0`；PF `P:1` → guest 冻结（缺陷复现）。
+- **B 修复（两宏=1）** tag `op010-tempB3`（150 s，EMU-02 **PASS**，271 行）：`ZOOM:0 ZOOMp:0 RFail:33 SwpOut:32 SwpIn:6`、`Cr:112%`（inflate 生效）；`TEMP OVF enter/read=0/write=0` 打印覆盖 **32 次 FTL RMW 写 + 6 次读回**，全 `read=0/write=0`（无 FTL 错误），guest 正常 boot、panic 0 ⇒ M3 溢出路径可写可读不挂死。
+- **C 关溢出（`ZRAM_SWAP_OVERFLOW=0`）** tag `op010-tempC`（150 s）：`ZOOM:1 ZOOMp:1 RFail:1 SwpOut:0`、无 panic 文本但 `P:1`/冻结 ⇒ 开关与错误码路径有效，硬 OOM 仍保留 panic 语义。
+
+**门禁（clean，删 `build/` 后）**
+- `out\emu02\emu02.ps1 -Tag op010-final -Seconds 120`：**0 error / 9 warning（=基线）**，构建 13 s；verdict **PASS**（201 行，`Booting...` 2 / `System Booting...` 1 / `SYSTEM STATUS` 1 / `Virtual Memory Enable.` 1；panic·timeout·psense·noSystem·interrupted 全 0）；`result.json` 在 `D:\github\HP39GLL\out\emu02\runs\op010-final\`。
+- 正常路径串口：`Mem Stats: HeapMin:7276 ZRAM:4240/94208 Cr:5% ZOOM:0 ZOOMp:0 SwpOut:0 SwpIn:0 Raw:0 RFail:0 Peak:4240`；`Memory Compression Rate:0.31`（M6 生效；正常负载压缩到 31%，故 `Raw=0`）。
+- 证据目录（仓外，不提交）：`out/emu02/runs/{op010-tempA2,op010-tempB3,op010-tempC,op010-final}`。
+
+**尺寸（同路径 clean 对比；基线=HEAD `801dd16`）**
+
+| 产物 | HEAD `801dd16` | OP-010 `8ded3af` | Δ |
+| :--- | ---: | ---: | ---: |
+| `rom.elf` text | 93,505 | 93,946 | +441 |
+| `rom.elf` data | 2,108 | 2,108 | 0 |
+| `rom.elf` bss | 388,576 | **388,136** | **−440** |
+| `rom.elf` dec | 484,189 | **484,190** | **+1** |
+| `rom.bin` | 95,648 | 96,088 | +440 |
+| `OSLoader.sb` | 95,872 | 96,320 | +448 |
+| `ExistOS.sys` | 5,276,116 | 5,276,116 | 0 |
+
+- 新计数器符号（`nm`，最终镜像）：`g_zram_peak_used 0x00116752`、`g_swap_out_cnt 0x00116756`、`g_mem_cr_samples 0x00116788`、`g_zram_raw_cnt 0x00116792`、`g_zram_realloc_fail_cnt 0x00116796`、`g_swap_in_cnt 0x00116804`、`g_zram_oom_cnt 0x00120964`、`g_zram_oom_panic_cnt 0x00120960`。
+- **RAM 口径说明**：新增 20 B 计数与代码 +441 B text，但 bss −440 B 抵消，`dec` 仅 **+1 B**；bss 下降来源未查明（疑为链接布局/对齐），登记 **V14**。RAM 预算（余 ≈40 KB）不受影响。
+
+**§9 待验证清单更新**
+- **V1**：仍待验证（未打印 `init_memory_pool` 返回值/首次 `malloc`）。
+- **V2**：部分答（用注入 1,155 B 页直接模拟，未统计真实 LZO `max(sz)`）；仍待真机/长跑。
+- **V3**：实测正常负载 `Cr:5%`、`ZRAM 4240/94208`（≈4.5%）；真实按任务分布仍待真机。
+- **V5/V8**：仍待真机（EMU `snapshot=on` 不落盘、ECC 恒不报错；未加 `FTL_GetSectorSize` 运行期断言）。
+- **V6**：M6 已生效（`Cr:5%`、`Memory Compression Rate:0.31`）；与 guest 侧显示值一致性仍待验证。
+- **V9**：空槽位 stale-data 路径未改（维持另立 OP）。
+- **V10**：`#error` 已落 `VM_RAM_SIZE/PAGE_SIZE=3,072 ≤ FLASH_FTL_DATA_SECTOR=4,096`；OP-026 客态扩展后需重算。
+- **V11**：**已答**：`FSR_ZRAM_OVERFLOW_FAIL/FSR_LZO_FAIL/FSR_SWAP_IO_ERR` 全仓仅出现于 `vmMgr.h:31-33` 与 `vmMgr.c:887/893/899/920`，guest（`System/`）无任何 FSR 解析（唯一 `FSR` 命中为 FatFs 的 `LFSR` 无关词），无冲突。
+- **V12**：**已答**：DIV=8 在 130 s 内仅 3 次写回，故 C3 改用 DIV=24 + 不可压缩注入；标签与绝对页数见上。
+- **新增 V13**：正常路径 `Raw=0`（负载可压缩），直存分支仅在 TEMP B 中以注入页验证；真实"不可压缩页"来源（如 KhiCAS 位图/字体缓存）待真机统计。
+- **新增 V14**：`bss −440` 抵消 `text +441` 的原因（链接布局/对齐）待 `--print-map` 复核，净 RAM 影响 ≈0。
+- **新增 V15**：溢出路径的掉电一致性/写放大仅在 EMU 验证（32 写 + 6 读不挂死），真机 NAND 寿命影响待评估（与 §7 R1 一致）。
+
+**回滚**：`git revert 8ded3af` 即可整体回退（单 commit）；M5 宏可先置 `ZRAM_DIRECT_STORE=0`/`ZRAM_SWAP_OVERFLOW=0` 软关闭（行为回到基线 + 计数保留）。无持久化状态：`ZRAMAddress_Tab` 每次启动 `memset`，swap 残留内容下次启动失效。
+
+**后续**：OP-032 与本 OP 无文件交叉（显示 vs VM），可在 `8ded3af` 之上 rebase；OP-012（swap 区/数据区边界）已因 M3 首次可达而前置必要，`#error` 是最小落地形式，OP-012 实施时改为运行期检查。
