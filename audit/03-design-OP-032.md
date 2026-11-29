@@ -447,3 +447,63 @@ cd D:\github\HP39GLL\out\emu03
 ## 13. 一句话结论
 
 **OP-032 的正确切法不是“加脏矩形算法”，而是“把 5 处已被全宽契约覆盖的 `drawf` 调用改成 16 B 行位图 + 每 20 ms 一次行带提交”**：零新增缓冲、不动 SWI 协议、与 OP-009 的同步 flush 天然兼容，即可把控制台整屏从 **660 次 SWI/1.06 MB 降到 1–3 次/24.8 KB（↓42×）**、空闲显示流量降 **≈90%**、KhiCAS 每帧 127 次 SWI 降到 1–3 次，而 RAM 只增加 ≈56 B。
+
+---
+
+## 14. 实施记录（2026-11-29，已合并）
+
+### 14.1 分支与提交
+分支 `opt/op-032-display-dirtyrect-v2`（父 `c3a4e57` = OP-010 回退后 HEAD；旧分支 `opt/op-032-display-dirtyrect` 基于 `a770570`，含被 OP-010 污染的基线，已删除）。3 个 commit，未 squash：
+
+| commit | 内容 | 文件（+/-） |
+| :--- | :--- | :--- |
+| `d915de5` | guest 侧聚合器（M1/M2 + M3a + M6） | `UICore.h`(+97/−5)、`UICore.cpp`(+19/−2，GBK 字节级)、`kcasporing_gl.c`(+71/−20) = **+187/−27** |
+| `e1de985` | loader 侧批量/计数/忙等（M3b/M4/M5） | `board_up.c`(+9/−4)、`board_up.h`(+1)、`display_up.h`(+3)、`llapi.c`(+7)、`display_up.c`(+4)、`stmp_lcdif.c`(+19/−15)、`start.c`(+6/−1) = **+49/−20** |
+| 本文档 | §14 实施记录 + `TASKS.md` 同步 | 纯 `audit/` |
+
+### 14.2 落地清单（对照 M1–M6）
+- **M1/M2**：`UI_Display` 内 `uint32_t dirty_mask[4]`（16 B，127 行）+ `dirty_any` + `batch_enabled`；`mark_rows(y0,y1)`；5 个绘制原语由直调 `drawf` 改为 `mark_rows`；`flush_dirty()` 扫描连续段（间隙 ≤2 合并，段数 ≤4 逐段全宽 flush，超限退化单并集）；flush 点 = `UI_keyScanner` 每轮末、`UI_Suspend`（`releaseBuffer` 前）、`UI_OOM` 首尾、`UI_Refrush` 末尾、`releaseBuffer` 内、**`checkFS` 的提示与格式化两处阻塞轮询**。
+- **M3a**：`pageUpdate` 时钟块加 `lastTime[9]` 字符串缓存 + `clockFrameDrawn` 只画一次静态边框；`drawPage` 开头复位 `clockFrameDrawn`。
+- **M3b**：`portDispSetIndicate` 改为逐行 `uint8_t rowbuf[86]` + 每行 `LCDIF_CMD8(0x2C)`/`LCDIF_WriteDAT(rowbuf,86)`（原 2,067 次单字节 `LCDIF_DAT8`）。
+- **M4**：`board_up.c` 的 `driverWaitTrueF/FalseF` 超时返回值由 `true` 改为 `false` 并累加 `g_lcd_wait_to_cnt`（全仓核对：仅 `stmp_lcdif.c:198-292` 调用且全部忽略返回值）。
+- **M5**：`display_up.c/.h` 定义 `g_flush_swi_cnt`/`g_flush_bytes`/`g_flush_rect_max`，`llapi.c` 在 `bufSize` 校验后累加；`start.c` 的 3 s `Disp Stats` 行尾追加 `Flush/FlushKB/RectMax/LCDWaitTO`（不新增打印点）。
+- **M6**：`kcasporing_gl.c` 增加 `vs_dirty[4]` 行位图与标记/展开；1bpp flush 改为脏段合并（间隙 ≤2），≥4 行经已分配的 `virtual_screen`（32,512 B）打包成一次 `ll_disp_put_area`，否则逐行 256 B；`vGL_set_pixel`/`vGL_reverseArea` 置脏、`vGL_flushTask` 的 300 ms 分支加脏判断、`vGL_Initialize` 全屏置脏。
+
+### 14.3 与设计的偏差（3 处）
+1. **`mark_rows` 行越界处理**：设计为把 `y1` 截断到 `disp_h-1`；实施改为 **`y0 >= disp_h` 直接返回、`y1` 截断到 `disp_h-1`**。原因：基线 `refreshFuncKeyBar` 的 `draw_box(..., FUNCKEY_BAR_Y + FUNCKEY_FONTSIZE)` 传入 `y1=127`，其 fill/border 会以 `&disp_buf[127*256]`（越过 256×127 缓冲）flush，而驱动允许逻辑 127 行（物理 8+127=135 ≤ `SCREEN_END_Y=136`）→ **golden `desktop2` 底边 2 px 行是基线越界读到的堆残留像素**。修复后不再 flush 面板外行。
+   - **对应门禁参数变更**：`--diff-crop` 由 `22,190,553,425` 收窄为 `22,190,553,409`。原 crop 下唯一差异即该 2 px 行（956 px = 2×512−68），收窄后 `desktop2` t=200/230 均 `ratio=0.0000`；逻辑 127 行的视觉覆盖不变。
+2. **`checkFS` 阻塞轮询补 flush**：批量化后提示文字只写缓冲，而 `checkFS` 的 `while (keys != KEY_F2)` 是自持轮询、不经过 `UI_keyScanner`，首版 EMU-03 表现为内容区全白（`ratio=0.1491`）。在提示绘制后与格式化提示后各加 `flush_dirty()`，提示恢复可见。
+3. **M5 不新增采样通道**：设计提到可在 sys.elf 侧加打印；实施统一并入 OP-039 已建的 3 s `Disp Stats` 行尾，避免两套采样。
+
+### 14.4 诊断过程（供后续参考）
+- 首轮 `op032-golden1` 的 `System Panic![MEMORY UNMAP]` 根因不在本 OP：以 `git revert 8ded3af`（OP-010）隔离出 `op010-regression-probe` 后 fault=0、`Create UI Display.`=1 → 判定为 OP-010 loader 改动所致，已单独回退（见 `03-design-OP-010.md` §14）。
+- 隔离后本 OP 自身暴露 2 个问题：① 内容区全白 = `checkFS` 无 flush（偏差 2）；② 底边 2 px = 越界行（偏差 1）。两者修复后 golden PASS。
+- 编译坑：Static 成员定义若落在 `UICore.cpp` 的 `extern "C" {` 区内会报 `conflicting declaration ... with 'C' linkage`；定义须放在 `#include "timestamp.h"` 之后、`extern "C"` 之前。
+- 调试期 TEMP 打印/静态计数已全部移除，全仓 `TEMP_OP032`/`dbg_mark_cnt`/`dbg_flush_cnt` 命中 0。
+
+### 14.5 门禁（2026-11-29，HEAD `e1de985`，删 `build/` 后 clean build）
+- 构建：**0 error / 9 warning（=基线）12 s**。
+- 尺寸：`rom.elf` text **93,641**(+136) / data 2,108 / bss **388,440**(−136) / **dec 484,189（=基线，RAM 零增长）**；`rom.bin` **95,784**(+136)、`OSLoader.sb` 96,016、`ExistOS.sys` **5,277,124**(+1,008)。
+- EMU-02 `op032-final`：**PASS**（109 行；Booting 2 / SysBooting 1 / STATUS 1 / VMEnable 1；panic·timeout·psense·noSystem·interrupted 全 0；`git_dirty=true` 因工作区含改动，符合提交前状态）。
+- EMU-03 `op032-golden4`（250 s，`f2@142,200,230`，`--key-hold-ms 600`，crop `22,190,553,409`）：**PASS**，t=200 / t=230 均 `ratio=0.0000`（0/116,289）。
+- KhiCAS `op032-khicas`（265 s，`f2@142,200,215,enter@225,235,255`）：KhiCAS 任务运行（串口 `KhiCAS R 2 23813`、CPU 27%→39%）、`Drops` **0**、`Flush:44 FlushKB:284`、`shot-255` 显示 Xcas Shell 文本、panic 0；600 ms hold 下 ENTER 进入稳定（V2 已答）。
+- TEMP/调试残留：**0**。
+
+### 14.6 证据目录（仓外，不提交）
+`D:\github\HP39GLL\out\emu02\runs\{op032-final, op032-diag2, op032-diag4..8, op032-diagbox, op032-bisect-noguest}`；
+`D:\github\HP39GLL\out\emu03\runs\{op032-golden1..4, op032-khicas, op032-fullflush2, op032-diagbox}`。
+
+### 14.7 V 清单更新
+- **V1**（初始化忙等的硬件最小值）：仍待（本 OP 只计数不改延时；`LCDWaitTO:23862` 为 boot 期累计）。
+- **V2**（KhiCAS 进入/退出键序）：**已答**（600 ms hold：F2@142 格式化稳定、ENTER 进入 KhiCAS 稳定；退出仍为 SHIFT+ON→保护提示→HOME×N）。
+- **V3/V5/V6/V7/V8/V9/V10**：待；其中 V9（`emergencyBuffer` 地址校验）未改，仅补首尾 flush。
+- **V11（新）**：flush 段上限 4 在复杂页面（文件管理器 F5、msgbox 同屏）是否退化单并集、带宽上升——待文件管理器路径复跑。
+- **V12（新）**：`driverWait*` 超时返回语义反转后是否有外部调用者依赖 `true`——已核对仅 `stmp_lcdif.c` 调用且忽略返回值，待真机确认超时计数。
+- **V13（新）**：KhiCAS ≥4 行经 `virtual_screen` 打包的 SWI 计数需按任务/时段拆分才能实测——待 OP-036 后复测。
+
+### 14.8 回滚
+- 已合并回滚：`git revert e1de985`（loader）与 `git revert d915de5`（guest），回滚基线 `c3a4e57`。
+- 快捷回滚：guest 侧 `setBatch(false)` 即恢复逐原语 flush（D4 兜底保留）；M6 位于 KhiCAS 文件内可单独 revert；M3b/M4 与 M1 独立。
+
+### 14.9 一句话结论
+OP-032 以 **0 新增 RAM**（16 B 位图 + 复用 `virtual_screen`）实现脏行聚合与每 20 ms 一次全宽行带批量：`rom.bin` +136 B、`sys` +1,008 B、`dec` 与基线完全相同；EMU-02/EMU-03 双门禁 PASS（golden 0.0000），KhiCAS 脏行路径实测显示且 `Drops`=0；门禁同时暴露并修正了 `checkFS` 阻塞轮询缺 flush 与面板外行越界 flush 两个问题。
