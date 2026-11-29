@@ -318,3 +318,65 @@ strcpy(str, s);
 ## 13. 一句话结论
 
 **OP-009 的根因不是“缺少双缓冲”，而是“指针生命周期与队列生命周期不一致”**：把队列项从“持有裸指针 + 栈上完成标志”改为“任务通知 + 同步/超时”，再在挂起点加一道 drain barrier，就能以 **~+16 B RAM、10 余处小改**消除 4 类 UAF/UB，且不需要驱动侧拷贝或双缓冲。
+
+---
+
+## 14. 实施记录（阶段 4，2026-11-29）
+
+### 14.1 提交与编码
+
+- 分支：`opt/op-009-display-lifecycle`（父 `2de6c4f`）。
+- `86da719` `disp: remove dangling stack waiter and bound display waits (OP-009a)`：5 files **+189/−58** —— `OSLoader/drivers/display/display_up.c`(162/50)、`OSLoader/HAL/display_up.h`(7/2)、`OSLoader/LowLevelAPI/llapi.c`(12/1)、`OSLoader/start.c`(5/5)、`llapi_code.h`(3/0)。
+- `c0bb0bd` `ui: gate display buffer release behind a suspend barrier (OP-009b)`：4 files **+15/−1** —— `System/graphics/SystemUI.c`(4/0，**GBK 字节级替换**)、`System/graphics/UICore.h`(7/1)、`System/utils/sys_llapi.c`(2/0)、`System/utils/sys_llapi.h`(2/0)。
+- 全部改动文件 `git ls-files --eol` = `i/lf w/crlf`；`git add` 后 `--cached --numstat` 与工作区一致，无整文件行级 diff。
+
+### 14.2 实施细节（M1–M7 → 代码）
+
+| 方案 | 落地 |
+| :--- | :--- |
+| M1 通知化（S1/S6） | `display_up.c` 新增 `disp_notify/disp_prepare_wait/disp_wait_done/disp_send` 四个 helper；`DisplayFlushArea`/`DisplayReadArea`/`DisplayBoxBlock`/`DisplayFillBoxBlock` 全部返回 `bool`，用 `ulTaskNotifyTake` 等待；队列项 `pars[5]` 存等待者句柄（不再有栈上 `bool fin`）；`DisplayTask` 处理完 op 后 `disp_notify(pars[5])`（FLUSH/BOX/FILL/READ_VRAM 四类） |
+| M2 同步 flush（S4） | `llapi.c` 的 `LL_SWI_DISPLAY_FLUSH` 改为 `DisplayFlushArea(..., true)`，SWI 返回前帧缓冲已完成读取 |
+| M3 超时 + 丢弃计数（S2/S8） | `DISP_SEND_TIMEOUT_MS 100` 取代 `portMAX_DELAY`；11 处 `xQueueSend` 统一走 `disp_send`，失败 `vPortFree(pars)` + `g_disp_drop_cnt++`；`ulTaskNotifyTake` 超时 `g_disp_wait_to_cnt++`；`disp_in_flight` 与 `g_disp_max_pending` 在 `DisplayTask` 内采样 |
+| M4 挂起 barrier（S3/S5） | `DisplayBeginSuspend(timeout_ms)`：置 `disp_suspended` 闸门 → 等队列空且 `disp_in_flight==0` → 超时计数并返回 `false`；`DisplayEndSuspend()` 清闸门。guest 侧 `SystemUI.c`：`vTaskSuspend(pUITask)` 之后 `ll_disp_begin_suspend()`，`UI_Resume()` 之后 `ll_disp_end_suspend()`（barrier 500 ms） |
+| M5 `DisplayPutStr`（S7） | `pvPortMalloc(strlen(s)+1)`、`!pars || !s` 判空 |
+| M6 `emergencyBuffer` 所有权（S9） | `UICore.h` 新增成员 `bool disp_emergency`（ctor 置 `false`）；`emergencyBuffer()` 置 `true`；`releaseBuffer()` 仅非 emergency 才 `vPortFree`；`restoreBuffer()` 清 `false` |
+| M7 计数输出（S8） | `start.c` 的 `vBatteryMon` 3 s 周期块（`PF Stats`/`Queue Stats` 之后）新增 `printf("Disp Stats: Max:%lu Drops:%lu WaitTO:%lu\n", ...)` |
+
+协议扩展：`llapi_code.h`（**仓库根**）新增 `LL_SWI_DISPLAY_BEGIN_SUSPEND (LL_SWI_BASE + 104)`、`LL_SWI_DISPLAY_END_SUSPEND (LL_SWI_BASE + 105)`；guest 包装 `ll_disp_begin_suspend/ll_disp_end_suspend`（NAKED + `swi`）。
+
+### 14.3 SWI 路由静态验证
+
+`OSLoader/vectors.c:85-215` 的 `arm_do_swi()` 先按 `switch (SWINum >> 8)` 分流：`0xEF` 走内联快路径（`:91-195`），`0xAC`/`0`/`0xEE` 走慢路径入 `LLAPI_Queue`（`:197-213`）。两条新 SWI 为 `0xEE00+104/105 = 0xEE68/0xEE69` ⇒ 高位 `0xEE`，正确进入 `llapi.c` 的 slow-SWI switch，由新增 `case LL_SWI_DISPLAY_BEGIN_SUSPEND/END_SUSPEND` 处理。
+
+### 14.4 门禁结果
+
+**C1 构建**（删 `build/` 后 clean build）：**0 error / 9 warning（=基线）**，21 s；`rom.bin` 93,760 B、`OSLoader.sb` 93,984 B（loader 不变）、`System/ExistOS.sys` **5,275,852 B**（OP-008 后 5,275,772，**+80 B**）；`sys.elf` text 5,266,400 / data 4,948 / bss 28,960 / dec 5,300,308（以当次日志为准）；`rom.elf` 91,622/2,104/390,464/484,190 ⇒ SRAM 余 40,098 B。sys SHA 随 build stamp 变化（`6D024FE4…`）。
+
+**C2 EMU-02**（fixture 注入 + 本次 loader/sys，全链路）：
+
+| tag | 结果 | 串口行 | 标记 | 错误 |
+| :--- | :--- | ---: | :--- | :--- |
+| `op009-verify` | PASS | 398 | Booting 2 / SysBooting 1 / STATUS 6 / VMEnable 1 | panic·timeout·psense 全 0 |
+| `op009-wait1s` | PASS | 222 | Booting 2 / SysBooting 1 / STATUS 2 / VMEnable 1 | 全 0 |
+| `op009-final`（clean 产物） | PASS | 178 | Booting 2 / SysBooting 1 / STATUS 1 / VMEnable 1 | 全 0 |
+
+**等待超时标定**：`DISP_WAIT_TIMEOUT_MS=200` 时 `Disp Stats WaitTO` 在 120 s 内累积到 **7**（EMU 下个别 flush 完成时间 >200 ms）；改为 **1000 ms** 后 75 s 运行 `WaitTO=0`，故最终取 **1000 ms**（仅等待通知，不改变队列发送 100 ms 超时）。`Drops` 在正常路径恒为 0。
+
+**C3 EMU-03 视觉门禁**（稳定态 golden `desktop2`，crop `22,190,553,425`，阈值 0.005）：
+
+| run | 结果 | 说明 |
+| :--- | :--- | :--- |
+| `op009-c3`（280 s，`200,230,260,f2@85`） | **PASS** | 200/225/260 全部 `ratio=0.0000`（changed 4/124785）；串口 953 行、STATUS 15、panic 0 |
+| `op009-c3-final`（235 s，`200,225,f2@85`） | **PASS** | t=200 `match ratio=0.0000`（changed 4/124785）；t=225 `missing`（无 golden，跳过）；串口 686 行、STATUS 11、panic 0 |
+
+**C3 过程事故（已修，记为 V3b 强化）**：golden 集 `desktop2` 曾被 `emu03.py` 的“缺失 golden 自动落盘”机制污染——后续普通比对运行把提示屏/过渡帧写成了 `shot-225/245/250/280.png`，导致一次 `mismatch ratio=0.2138` 假失败。修复两处：① `compare_golden()` 改为**仅在 `--update-golden` 时落盘**，无 golden 时记 `missing` 且不影响 verdict；② 清理 `desktop2`，仅保留经 `--update-golden` 在稳定态显式采集的 `200/230/260` 三帧。规则：golden 集只能由稳定态显式采集，不得由普通比对隐式生成。
+
+### 14.5 未执行项（登记 V 项）
+
+- **C4**（KhiCAS 挂起/恢复压测）、**C5**（还原 `&fin` 悬垂注入）、**C6**（跳过 barrier 注入）：均需先确定 KhiCAS 内触发 `UI_Suspend/UI_Resume` 的键序（EMU-03 目前只验证了 F1–F6 键帽与点击不生效）；未执行，风险目前由 M1/M4 代码审查覆盖。
+- **计数器运行证据**：`Disp Stats` 已取得（Max/Drops/WaitTO 均可读）；`Drops` 与 barrier 超时在正常路径未触发，注入验证随 C5/C6 补。
+
+### 14.6 回滚
+
+- 未合并时：`git checkout build-125-opt`（丢弃 `opt/op-009-display-lifecycle`）。
+- 已合并时：`git revert c0bb0bd && git revert 86da719`（先回滚 guest 侧依赖，再回滚驱动/协议），随后重跑 clean build + EMU-02 + EMU-03 三条门禁。

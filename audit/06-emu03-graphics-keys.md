@@ -160,3 +160,12 @@ cd D:\github\HP39GLL\out\emu03
 - V3b：golden 采集时机规则（稳定态；提示屏/过渡帧不入库）—— 已立规矩，后续可加脚本自检（要求 golden 帧与提示屏有显著差异）。
 - V4：格式化后镜像持久化（`--persist`/`--image`），避免每次 +30–40 s。
 - V5：与 EMU-02 合并入口（`-Frames`）。
+
+---
+
+## 11. 附：golden 集污染事件与落盘策略修正（2026-11-29）
+
+- **现象**：OP-009 终验时 `op009-c3-final` 对 `golden/desktop2` 报 `mismatch ratio=0.2138`（t=225），而同一时刻人工查帧为正常 KhiCAS 桌面。
+- **根因**：`emu03.py` 的 `compare_golden()` 在“目标 golden 不存在时”会自动把当前帧复制进 golden 集（原实现 `if update or not os.path.isfile(gp)`）。后续普通比对运行因此把**提示屏/过渡帧**写成了 `shot-225/245/250/280.png`，污染了稳定态 golden 集；首次 OP-008 假通过（提示屏对提示屏）也与此机制相关。
+- **修复**：① `compare_golden()` 改为**仅 `--update-golden` 才落盘**，缺 golden 时记 `status="missing"` 且不影响 verdict；② 清理 `golden/desktop2`，仅保留显式采集的 `shot-200/230/260.png`（三者 crop 两两 ratio=0.0000）；③ 规则强化（V3b）：golden 必须由 `--update-golden` 在**稳定态**显式采集，禁止比对过程隐式生成。
+- **复核**：清理后 `op009-c3-final`（235 s，`200,225,f2@85`）PASS —— t=200 `match ratio=0.0000`（changed 4/124785），t=225 `missing`；串口 686 行、STATUS 11、panic 0。
