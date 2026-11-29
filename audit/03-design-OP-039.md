@@ -332,3 +332,55 @@ python D:\github\HP39GLL\out\emu03\emu03.py --tag op039-filemgr --seconds 260 `
 5. **与 OP-007/021/026（SRAM 回收/任务栈与堆口径）**：M1 的水位与 M4 的 `HeapMin` 是这些 OP 的**量化门禁**；反过来 OP-039 自身 +620 B 必须控制，若堆余 <8 KiB 应先做栈缩容（R3）。
 6. **与 OP-024（热路径 printf 移除）**：OP-039 的打印全部在 3 s/10 s/30 s 任务态，不进入 tick/IRQ 热路径；唯一热路径改动是 `tickTimer` 的两条 `++`（10 ms 一次，可忽略）。
 7. **与 02-summary 的冲突/备注**：`llapi.c:44-58` 已漂移（§2.4）；`FreeRTOSConfig.h:68,110` 实际指 System 副本，OSLoader 为 `:67,:118`；`vmROM 余 1,021,029` 与当前产物口径不一致（V9）。这些不影响 OP-039 方案本身，但需在主控汇总时统一口径。
+
+---
+
+## 13. 实施记录（阶段 4，2026-11-29）
+
+### 13.1 分支与提交（3 commits，无 squash）
+
+分支 `opt/op-039-observability`（从 `build-125-opt` @ **`dc26f76`** 切出）：
+
+| commit | 内容 | 文件 | +/− |
+| :--- | :--- | :--- | :--- |
+| `99eff8e` | C1 栈水位：两套 `FreeRTOSConfig.h` 宏与 watermark 开关；`start.c` 的 `printStackStats()` + 30 s 调用；`main.c` 的 `.sys_stack` 填充/扫描与 `SysStk` 打印 | `OSLoader/Config/FreeRTOSConfig.h`、`OSLoader/start.c`、`System/core/main.c`、`System/third_party/freertos/include/FreeRTOSConfig.h` | +120 / −0 |
+| `69ad475` | C2 计数：`tickTimer` 的 TickGen/TickSkip、LLIRQ 队列深度/复位丢弃、`pvPortMalloc` 的 HeapMin、ZRAM OOM 与 swap 出/入计数、`start.c` externs | `OSLoader/LowLevelAPI/llapi.c`、`OSLoader/Scheduler/memMang.c`、`OSLoader/VmMgr/vmMgr.c` | +66 / −0 |
+| `c468c62` | C3 输出：`PF/Queue` 两行扩展（含 `#if OP039_ENABLE` 双分支）、新增 `Mem Stats` 行 | `OSLoader/start.c` | +37 / −0 |
+
+合计 **6 文件、+223 / −0**（比 §11 预估的 8–9 文件少 `System/core/SysIRQ.c`，因 M2 改用懒填充方案，见 13.2-D1）。全部提交均用 `git diff --cached --numstat` 核对；`start.c` 曾在分支切换后被 CRLF 纳入索引（整文件级 diff 1,166/1,166），按仓库规约用 `git hash-object -w --path=OSLoader/start.c` + `git update-index --cacheinfo` 修正为 LF blob 后 amend，最终 C3 仅 +37 行。
+
+### 13.2 与设计的偏差（3 处）
+
+- **D1（M2 实现方式）**：设计为「ISR entry-SP 采样」，实施改为 **guest 侧懒填充 + 扫描**（`System/core/main.c`）：
+  1. entry-SP 只覆盖异常入口帧（实测仅数十字节），看不到 `VROMIRQLoad` / `vTaskSwitchContext` 的深调用链；
+  2. `main()` 启动期与 IRQ 共用该 4 KiB 区（`System/core/init.c:36` 将 SP 设为 `&SYSTEM_STACK`），早填会被启动帧污染；
+  3. 故把填充推迟到 guest 第一个 `printTaskList()`（调度器已运行、任务上下文），用 `ll_enable_irq(false/true)` 包裹后把整区填 `0xA5A5A5A5`，之后每次打印按 IRQ 子区 `[SYSTEM_STACK-0x500, SYSTEM_STACK)` 与 SVC 子区 `[SYSTEM_STACK-0x1000, SYSTEM_STACK-0x500)` 扫描最深的被覆写字。**未改动 `System/core/SysIRQ.c`**，异常热路径零新增指令。
+- **D2（M5 的开关兼容）**：`PF Stats` / `Queue Stats` 两行不采用无条件追加，而是 `#if OP039_ENABLE` 双分支——首版无条件追加导致 `OP039_ENABLE=0` 构建 4 处 `undeclared` 错误（`g_llirq_max_depth` 等），已修；这是 §8.1「宏=0 零增量」的必要条件。
+- **D3（宏=0 体积）**：`OP039_ENABLE=0` 与基线 `dc26f76` 同路径干净构建对照：`rom.elf` text/data/bss/dec **92,241 / 2,104 / 389,844 / 484,189 完全一致**；`rom.bin` 94,380、`OSLoader.sb` 94,608 **逐字节一致**；仅 `ExistOS.sys` 5,275,860（+8 B，CXX 编译选项追加顺序造成的假象，非代码，登记 V2 残余）。
+
+### 13.3 门禁实测
+
+- **clean build**（删 `build/`，`op039-final3`）：**0 error / 9 warning（=基线）**，13 s。
+- **尺寸（默认配置，HEAD `c468c62`）**：`rom.elf` text **93,505** / data **2,108** / bss **388,576** / dec **484,189**（dec 与基线完全相同 ⇒ RAM 总量零增长；text +1,272 与 bss −1,268 为 watermark 开启后内核静态对象/代码重排）；`sys.elf` text **5,266,671** / data 4,948 / bss 28,976 / dec 5,300,595；`rom.bin` **95,648**（+1,268）、`OSLoader.sb` 95,872（+1,264）、`ExistOS.sys` **5,276,116**（+264）。
+- **EMU-02 `op039-final3`（90 s）PASS**：239 行，Booting 2 / SysBooting 1 / STATUS 2 / VMEnable 1；panic·timeout·psense·noSystem·interrupted 全 0；`git_dirty=false`。
+- **新增行首轮读数**（`op039-final3` serial）：`Stk Stats: Min:Battery Mon Free:153 Size:260`、`Stk Stats: Min:VM Svc Free:151 Size:260`；`PF Stats: E:658 P:0 D:0 VRAM:370 VROM:282`；`Queue Stats: ... IRQMax:32 IRQResetDrop:0 TickGen:1649 TickSkip:0`；`Mem Stats: HeapMin:9492 ZRAM:20544/94208 Cr:20% ZOOM:0 ZOOMp:0 SwpOut:0 SwpIn:0`；`SysStk: IRQ:72/1280 SVC:20/2816`（首帧为 0/0：填充与扫描同一次调用）。
+- **SysStk 稳定值**：`op039-c1-fill2`（115 s）与 `op039-final3`（90 s）均为 **IRQ 72 / 1,280 B、SVC 20 / 2,816 B** ⇒ 异常栈余量极大（IRQ 94.4%、SVC 99.3% 空闲）。
+- **loader 任务栈首轮水位（V1 已答）**：最小 `Display Svc 155`、`Battery Mon 153`、`VM Svc 151`（words free / 260）⇒ 约 58–60% 空闲，存在缩容空间（供 OP-021/026）。
+- **tick/LLIRQ**：`TickGen` 单调（114→1,649 @90 s），`TickSkip` 恒 0；`IRQMax` 稳定 32（LLIRQ 队列满深度，启动/首帧突发可打满，非缺陷）⇒ OP-034 基线明确。
+- **HeapMin**：全程 **9,492 B**（与基线一致；设计 §6 估算的 ≈8,8xx 有误，本 OP 运行期不走堆分配）。
+- 证据目录（仓外，不提交）：`out/emu02/runs/{op039-final3,op039-c3-smoke,op039-c1-fill2,op039-c1-nofill110}`。
+
+### 13.4 待验证更新（相对 §9）
+
+- **V1 ✅** loader 15 任务首轮水位已取（13.3）；缩容阈值待 OP-021/026 决定。
+- **V2 ⚠️** `OP039_ENABLE=0` 与基线 rom.bin/sb/rom.elf 逐字节一致，仅 guest `sys` +8 B 残余（-D 选项顺序假象）。
+- **V3 ⚠️** `.sys_stack` 分区实测成立（SVC 仅用 20 B），启动期 `main()` 帧被懒填充清零后未观察到冲突；`main()` 深栈是否侵入 SVC 子区未单独取证。
+- **V10 ⚠️** 串口撕裂仍在（`op039-final3` 239 行中 1 行 `Queue Stats:` 与相邻行交织），新增行未明显放大撕裂率。
+- **V4–V9、V11–V12** 不变。
+- **V13（新增）**：`g_llirq_max_depth`=32 是否只出现在启动/首帧突发（需更长跑或分时打印）；`TickGen` 与 host 时间对齐精度（供 OP-034）。
+
+### 13.5 回滚
+
+- 代码级：`git revert c468c62 69ad475 99eff8e`（倒序）或不合入分支；3 个 commit 相互独立可单独 revert。
+- 配置级：`OP039_ENABLE=0` ⇒ 体积回到基线（13.2-D3 已验）。
+- 行为级：不改调度/临界区/队列/回退语义；唯一热路径改动是 `tickTimer` 内两条 `++`；`SysStk` 填充只在首个 `printTaskList()` 执行一次。
