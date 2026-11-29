@@ -484,3 +484,26 @@ git checkout <C1-sha>^ -- OSLoader/VmMgr/vmMgr.c OSLoader/Config/SystemConfig.h 
 **回滚**：`git revert 8ded3af` 即可整体回退（单 commit）；M5 宏可先置 `ZRAM_DIRECT_STORE=0`/`ZRAM_SWAP_OVERFLOW=0` 软关闭（行为回到基线 + 计数保留）。无持久化状态：`ZRAMAddress_Tab` 每次启动 `memset`，swap 残留内容下次启动失效。
 
 **后续**：OP-032 与本 OP 无文件交叉（显示 vs VM），可在 `8ded3af` 之上 rebase；OP-012（swap 区/数据区边界）已因 M3 首次可达而前置必要，`#error` 是最小落地形式，OP-012 实施时改为运行期检查。
+---
+
+## 14. 回退记录（2026-11-29，EMU-03 门禁发现 guest panic）
+
+**结论：OP-010 固件在正常路径导致 guest `System Panic![MEMORY UNMAP]`，已整体回退（`9281348`，revert `8ded3af`）；本设计的 M1–M6 保留为待修复候选，重新实施前必须用 EMU-03 稳定态 golden 作门禁。**
+
+**证据链（均为同一 EMU-03 schedule `200,225,f2@85`、`--golden-set desktop2`、crop `22,190,553,425`）**
+
+| 构建 | tag | head | 串口 `Access Invalid` | `Create UI Display.` | golden t=200 |
+| :--- | :--- | :--- | ---: | ---: | :--- |
+| OP-010（正常宏） | `op032-smoke` / `op032-golden1` | `a770570` | **1**（`01006c06`） | **0** | ratio 0.8206 = `System Panic![MEMORY UNMAP]` 屏 |
+| OP-010 + OP-032 WIP | `op032-golden1` | `a770570` | 1 | 0 | 同上 |
+| OP-010 + guest 侧改动全部撤销 | `op032-bisect-noguest` | `a770570` | 1（`6c020054`） | 0 | — |
+| **OP-010 固件 revert** | `op032-probe-noop010` | `9281348` | **0** | **1** | ratio 0.2138（“flash not initialized”，F2 时机问题；无 panic） |
+
+**判定**：guest 二进制在 OP-010 前后**完全相同**（`ExistOS.sys` 5,276,116 B 不变），panic 仅由 loader 侧改动触发 ⇒ 回归位于 `vmMgr.c` 的写回/换入路径（M1 事务化 / M2 直存 / M3 溢出 / 加载三态分支）。回退后 235 s 长跑恢复 guest UI，证明 0.2138 是既有的 F2 时机现象（此前 `op009c-golden` 为 0.0000），不是 panic。
+
+**与 OP-039 的界分**：`op039-final5`（head `2a2d6d6`，95 s）无 fault、有 `Create UI Display.`；首个 fault 出现在 OP-010 的 `op010-final`（120 s）。**待验证**：更长窗口复测 2a2d6d6 以排除“仅在 >100 s 才暴露”的可能。
+
+**后续修复要求（OP-010b）**
+1. 用 `git revert 9281348` 恢复本设计代码后，必须**先**在 `opt/op-010b-*` 上定位根因（优先审 `save_cache_page` 三态读/写与 `zram_swap_overflow` 的槽位释放顺序、`ZRAMAddress_Tab` 空槽/标记混用），再逐 M 二分（M1 → M2 → M3 → 加载分支）。
+2. 门禁增补：除 EMU-02 外，**必须**跑 EMU-03 golden（`ratio ≤ 0.005` 且 `Access Invalid` 计数 0、`Create UI Display.` ≥1）；EMU-02 只断言串口标记，**不能**发现此类 guest panic（本轮教训）。
+3. 回滚方案不变：`git revert <新 commit>`；宏开关仍可软关。
