@@ -288,6 +288,7 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset, void *buff
     //printf("RD:lba%d, off:%d, len:%d\n",lba, offset, bufsize);
     switch (g_MSC_Configuration) {
     case MSC_CONF_OSLOADER_EDB:
+        if ((bufsize == 0) || (bufsize > 2048)) return -1;  // host contract: <= CFG_TUD_MSC_EP_BUFSIZE
         memset(buffer, 0, bufsize);
         switch (lba) {
         case 0:
@@ -318,12 +319,17 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset, void *buff
         }
         default:
             //memset(buffer, 0, bufsize);
-            // cluster3: lba 104 - 167，每扇区 512 B，容量上限 CDC_BINMODE_BUFSIZE
-            if ((lba >= 104) && (lba <= 167)) {
-                if (binBuf == NULL) return -1;      // 主机未发 RESETDBUF/BUFCHK 前 binBuf 为 NULL
-                uint32_t off = 512 * (lba - 104);
-                if ((off + bufsize) > (uint32_t)CDC_BINMODE_BUFSIZE) return -1;  // 精确上界，拒绝越界读
-                memcpy(buffer, &binBuf[off], bufsize);
+            // cluster3: LBA 104..167, 512 B/sector, capacity CDC_BINMODE_BUFSIZE
+            if ((lba >= MSC_EDB_DAT_FIRST_LBA) && (lba < (MSC_EDB_DAT_FIRST_LBA + MSC_EDB_DAT_SECTORS))) {
+                uint32_t off;
+                if (binBuf == NULL) return -1;      // RESETDBUF/BUFCHK not seen yet
+                if (offset >= MSC_EDB_DAT_SECTOR_SIZE) return -1;  // intra-sector offset only
+                off = MSC_EDB_DAT_SECTOR_SIZE * (lba - MSC_EDB_DAT_FIRST_LBA) + offset;
+                if (off >= (uint32_t)CDC_BINMODE_BUFSIZE) return -1;
+                uint32_t n = (uint32_t)CDC_BINMODE_BUFSIZE - off;
+                if (n > bufsize) n = bufsize;
+                memcpy(buffer, &binBuf[off], n);
+                return (int32_t)n;                  // short read is legal, TinyUSB continues
             }
 
             break;
@@ -398,6 +404,7 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *
     switch (g_MSC_Configuration) {
     case MSC_CONF_OSLOADER_EDB:
 
+        if ((bufsize == 0) || (bufsize > 2048)) return -1;  // host contract: <= CFG_TUD_MSC_EP_BUFSIZE
         if (lba == 40) {
             uint32_t cmd_len;
             if (bufsize == 0)
@@ -415,14 +422,19 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *
             }
         }
 
-        if ((lba >= 104) && (lba <= 167)) {
-            uint32_t off;
+        if ((lba >= MSC_EDB_DAT_FIRST_LBA) && (lba < (MSC_EDB_DAT_FIRST_LBA + MSC_EDB_DAT_SECTORS))) {
+            uint32_t off, n;
             if (binBuf == NULL)
-                return -1;                  // 主机未发 RESETDBUF/BUFCHK 前 binBuf 为 NULL
-            off = 512 * (lba - 104);
-            if ((off + bufsize) > (uint32_t)CDC_BINMODE_BUFSIZE)
-                return -1;                  // 精确上界：原实现可越界写 1536 B
-            memcpy(&binBuf[off], buffer, bufsize);
+                return -1;                  // RESETDBUF/BUFCHK not seen yet
+            if (offset >= MSC_EDB_DAT_SECTOR_SIZE)
+                return -1;                  // intra-sector offset only
+            off = MSC_EDB_DAT_SECTOR_SIZE * (lba - MSC_EDB_DAT_FIRST_LBA) + offset;
+            if (off >= (uint32_t)CDC_BINMODE_BUFSIZE)
+                return -1;
+            n = (uint32_t)CDC_BINMODE_BUFSIZE - off;
+            if (n > bufsize) n = bufsize;
+            memcpy(&binBuf[off], buffer, n);
+            return (int32_t)n;                  // short write is legal, TinyUSB retries remainder
         }
         break;
 

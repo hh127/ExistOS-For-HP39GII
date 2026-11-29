@@ -163,6 +163,15 @@
 // MSC CDC 二进制数据缓冲（EDB cluster3: lba 104..167 × 512 B = 32 KB），start.c 的 binBuf 容量
 #define CDC_BINMODE_BUFSIZE     32768
 
+// MSC EDB cluster3 (DAT) geometry: LBA 104..167 x 512 B = 32 KiB
+#define MSC_EDB_DAT_FIRST_LBA   104
+#define MSC_EDB_DAT_SECTORS     64
+#define MSC_EDB_DAT_SECTOR_SIZE 512
+_Static_assert(CDC_BINMODE_BUFSIZE == MSC_EDB_DAT_SECTORS * MSC_EDB_DAT_SECTOR_SIZE,
+               "CDC_BINMODE_BUFSIZE must match EDB cluster3 DAT geometry");
+_Static_assert((CDC_BINMODE_BUFSIZE % PAGE_SIZE) == 0,
+               "CDC_BINMODE_BUFSIZE must be page aligned");
+
 #define VM_STATUS_SUSPEND           1
 #define VM_STATUS_RUNNING           2
 #define VM_STATUS_UNCONSCIOUS       3
