@@ -87,6 +87,9 @@
 #define LL_FAST_SWI_MEM_ENABLE_SWAP          (LL_FAST_SWI_BASE + 102)
 #define LL_FAST_SWI_MEM_SWAP_SIZE            (LL_FAST_SWI_BASE + 103)
 
+#define LL_SWI_DISPLAY_BEGIN_SUSPEND         (LL_SWI_BASE + 104)
+#define LL_SWI_DISPLAY_END_SUSPEND           (LL_SWI_BASE + 105)
+
 
 
 #define LL_IRQ_SERIAL                  (0)

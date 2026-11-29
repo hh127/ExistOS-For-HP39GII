@@ -37,59 +37,118 @@ QueueHandle_t DisplayOpaQueue;
 static uint32_t DispIndicatorBit = 0, DispBatteryBit = 0;
 static uint32_t Last_DispIndicatorBit = 0, Last_DispBatteryBit = 0;
 
+/* OP-009: display queue observability + suspend gate. */
+volatile uint32_t g_disp_drop_cnt = 0;
+volatile uint32_t g_disp_wait_to_cnt = 0;
+volatile uint32_t g_disp_max_pending = 0;
+static volatile bool disp_suspended = false;
+static volatile uint32_t disp_in_flight = 0;
+#define DISP_SEND_TIMEOUT_MS 100
+#define DISP_WAIT_TIMEOUT_MS 1000
+
+static inline void disp_notify(uint32_t waiter) {
+    if (waiter) {
+        xTaskNotify((TaskHandle_t)waiter, 1, eSetBits);
+    }
+}
+
+static inline uint32_t disp_prepare_wait(void) {
+    ulTaskNotifyTake(pdTRUE, 0);
+    return (uint32_t)xTaskGetCurrentTaskHandle();
+}
+
+static inline void disp_wait_done(void) {
+    if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(DISP_WAIT_TIMEOUT_MS)) == 0) {
+        g_disp_wait_to_cnt++;
+    }
+}
+
+/* Non-blocking enqueue; on failure caller frees its pars and returns. */
+static inline bool disp_send(DisplayOpaQueue_t *opa) {
+    if (xQueueSend(DisplayOpaQueue, opa, pdMS_TO_TICKS(DISP_SEND_TIMEOUT_MS)) != pdTRUE) {
+        g_disp_drop_cnt++;
+        return false;
+    }
+    return true;
+}
+
 void DisplayClean(void) {
     DisplayOpaQueue_t opa;
     opa.opa = DISPOPA_CLEAN;
     opa.parNum = 0;
-    xQueueSend(DisplayOpaQueue, &opa, portMAX_DELAY);
+    opa.pars = NULL;
+    if (!disp_send(&opa))
+        return;
 }
 
-void DisplayReadArea(uint32_t x_start, uint32_t y_start, uint32_t x_end, uint32_t y_end, uint8_t *buf, bool *fin) {
-    *fin = false;
+static bool DisplayReadAreaInternal(uint32_t x_start, uint32_t y_start, uint32_t x_end, uint32_t y_end, uint8_t *buf, bool block) {
     if ((x_end - x_start + 1) * (y_end - y_start + 1) > 4096) {
-        *fin = true;
-        return;
+        return false;
     }
     DisplayOpaQueue_t opa;
     uint32_t *pars = pvPortMalloc(6 * sizeof(uint32_t));
     if (!pars)
-        return;
+        return false;
+    uint32_t waiter = block ? disp_prepare_wait() : 0;
     pars[0] = x_start;
     pars[1] = y_start;
     pars[2] = x_end;
     pars[3] = y_end;
     pars[4] = (uint32_t)buf;
-    pars[5] = (uint32_t)fin;
+    pars[5] = waiter;
     opa.opa = DISPOPA_READ_VRAM;
-    opa.parNum = 5;
+    opa.parNum = 6;
     opa.pars = pars;
-    xQueueSend(DisplayOpaQueue, &opa, portMAX_DELAY);
+    if (!disp_send(&opa)) {
+        vPortFree(pars);
+        return false;
+    }
+    if (block) {
+        /* buf stays valid until the display task copied the pixels back. */
+        disp_wait_done();
+    }
+    return true;
 }
 
-void DisplayFlushArea(uint32_t x_start, uint32_t y_start, uint32_t x_end, uint32_t y_end, uint8_t *buf, bool block) {
+bool DisplayReadArea(uint32_t x_start, uint32_t y_start, uint32_t x_end, uint32_t y_end, uint8_t *buf, bool block) {
+    if (disp_suspended) {
+        g_disp_drop_cnt++;
+        return false;
+    }
+    return DisplayReadAreaInternal(x_start, y_start, x_end, y_end, buf, block);
+}
+
+bool DisplayFlushArea(uint32_t x_start, uint32_t y_start, uint32_t x_end, uint32_t y_end, uint8_t *buf, bool block) {
+    if (disp_suspended) {
+        g_disp_drop_cnt++;
+        return false;
+    }
     DisplayOpaQueue_t opa;
     uint32_t *pars = pvPortMalloc(6 * sizeof(uint32_t));
     if (!pars)
-        return;
+        return false;
 
-    volatile bool fin = false;
+    uint32_t waiter = block ? disp_prepare_wait() : 0;
 
     pars[0] = x_start;
     pars[1] = y_start;
     pars[2] = x_end;
     pars[3] = y_end;
     pars[4] = (uint32_t)buf;
-    pars[5] = (uint32_t)&fin;
+    pars[5] = waiter;
 
     opa.opa = DISPOPA_FLUSH_AREA;
     opa.parNum = 6;
     opa.pars = pars;
-    xQueueSend(DisplayOpaQueue, &opa, portMAX_DELAY);
-    if (block) {
-        while (fin == false) {
-            vTaskDelay(2);
-        }
+    if (!disp_send(&opa)) {
+        vPortFree(pars);
+        return false;
     }
+    if (block) {
+        /* buf stays valid until the display task finished reading it. */
+        disp_wait_done();
+    }
+    return true;
 }
 
 void DisplayPutChar(uint32_t x, uint32_t y, char c, uint8_t fg, uint8_t bg, uint8_t fontSize) {
@@ -106,16 +165,22 @@ void DisplayPutChar(uint32_t x, uint32_t y, char c, uint8_t fg, uint8_t bg, uint
     opa.opa = DISPOPA_PUT_CHAR;
     opa.parNum = 6;
     opa.pars = pars;
-    xQueueSend(DisplayOpaQueue, &opa, portMAX_DELAY);
+    if (!disp_send(&opa)) {
+        vPortFree(pars);
+        return;
+    }
 }
 
 bool DisplayPutStr(uint32_t x, uint32_t y, char *s, uint8_t fg, uint8_t bg, uint8_t fontSize) {
     DisplayOpaQueue_t opa;
     uint32_t *pars = pvPortMalloc(6 * sizeof(uint32_t));
-    char *str = pvPortMalloc(strlen(s));
-    strcpy(str, s);
-    if (!pars)
+    char *str = pvPortMalloc(strlen(s) + 1);
+    if (!pars || !str) {
+        vPortFree(pars);
+        vPortFree(str);
         return false;
+    }
+    strcpy(str, s);
 
     pars[0] = x;
     pars[1] = y;
@@ -127,8 +192,11 @@ bool DisplayPutStr(uint32_t x, uint32_t y, char *s, uint8_t fg, uint8_t bg, uint
     opa.opa = DISPOPA_PUT_STR;
     opa.parNum = 6;
     opa.pars = pars;
-    xQueueSend(DisplayOpaQueue, &opa, portMAX_DELAY);
-
+    if (!disp_send(&opa)) {
+        vPortFree(pars);
+        vPortFree(str);
+        return false;
+    }
     return true;
 }
 
@@ -144,7 +212,10 @@ void DisplayHLine(uint32_t x0, uint32_t x1, uint32_t y, uint8_t c) {
     opa.opa = DISPOPA_HLINE;
     opa.parNum = 4;
     opa.pars = pars;
-    xQueueSend(DisplayOpaQueue, &opa, portMAX_DELAY);
+    if (!disp_send(&opa)) {
+        vPortFree(pars);
+        return;
+    }
 }
 
 void DisplayVLine(uint32_t y0, uint32_t y1, uint32_t x, uint8_t c) {
@@ -159,27 +230,32 @@ void DisplayVLine(uint32_t y0, uint32_t y1, uint32_t x, uint8_t c) {
     opa.opa = DISPOPA_VLINE;
     opa.parNum = 4;
     opa.pars = pars;
-    xQueueSend(DisplayOpaQueue, &opa, portMAX_DELAY);
+    if (!disp_send(&opa)) {
+        vPortFree(pars);
+        return;
+    }
 }
 
 void DisplayBoxBlock(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint8_t c) {
     DisplayOpaQueue_t opa;
-    bool fin = false;
     uint32_t *pars = pvPortMalloc(6 * sizeof(uint32_t));
     if (!pars)
         return;
+    uint32_t waiter = disp_prepare_wait();
     pars[0] = x0;
     pars[1] = y0;
     pars[2] = x1;
     pars[3] = y1;
     pars[4] = c;
-    pars[5] = (uint32_t)&fin;
+    pars[5] = waiter;
     opa.opa = DISPOPA_BOX;
     opa.parNum = 6;
     opa.pars = pars;
-    xQueueSend(DisplayOpaQueue, &opa, portMAX_DELAY);
-    while (fin == false)
-        ;
+    if (!disp_send(&opa)) {
+        vPortFree(pars);
+        return;
+    }
+    disp_wait_done();
 }
 
 void DisplayBox(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint8_t c) {
@@ -196,27 +272,32 @@ void DisplayBox(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint8_t c) {
     opa.opa = DISPOPA_BOX;
     opa.parNum = 6;
     opa.pars = pars;
-    xQueueSend(DisplayOpaQueue, &opa, portMAX_DELAY);
+    if (!disp_send(&opa)) {
+        vPortFree(pars);
+        return;
+    }
 }
 
 void DisplayFillBoxBlock(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint8_t c) {
     DisplayOpaQueue_t opa;
-    bool fin = false;
     uint32_t *pars = pvPortMalloc(6 * sizeof(uint32_t));
     if (!pars)
         return;
+    uint32_t waiter = disp_prepare_wait();
     pars[0] = x0;
     pars[1] = y0;
     pars[2] = x1;
     pars[3] = y1;
     pars[4] = c;
-    pars[5] = (uint32_t)&fin;
+    pars[5] = waiter;
     opa.opa = DISPOPA_FILL_BOX;
     opa.parNum = 6;
     opa.pars = pars;
-    xQueueSend(DisplayOpaQueue, &opa, portMAX_DELAY);
-    while (fin == false)
-        ;
+    if (!disp_send(&opa)) {
+        vPortFree(pars);
+        return;
+    }
+    disp_wait_done();
 }
 
 void DisplayFillBox(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint8_t c) {
@@ -233,7 +314,10 @@ void DisplayFillBox(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint8_t 
     opa.opa = DISPOPA_FILL_BOX;
     opa.parNum = 6;
     opa.pars = pars;
-    xQueueSend(DisplayOpaQueue, &opa, portMAX_DELAY);
+    if (!disp_send(&opa)) {
+        vPortFree(pars);
+        return;
+    }
 }
 
 /*
@@ -251,7 +335,10 @@ void DisplayCircle(uint32_t x0, uint32_t y0, uint32_t r, uint8_t c, bool isFill)
     opa.opa = DISPOPA_CIRCLE;
     opa.parNum = 5;
     opa.pars = pars;
-    xQueueSend(DisplayOpaQueue, &opa, portMAX_DELAY);
+    if (!disp_send(&opa)) {
+        vPortFree(pars);
+        return;
+    }
 }
 */
 /*
@@ -335,6 +422,13 @@ void DisplayTask() {
         Last_DispIndicatorBit = DispIndicatorBit;
 
         if (xQueueReceive(DisplayOpaQueue, &curOpa, pdMS_TO_TICKS(50)) == pdTRUE) {
+            disp_in_flight = 1;
+            {
+                uint32_t pending = uxQueueMessagesWaiting(DisplayOpaQueue);
+                if (pending > g_disp_max_pending) {
+                    g_disp_max_pending = pending;
+                }
+            }
             // INFO("g:%d\n", curOpa.opa);
             // vTaskDelay(pdMS_TO_TICKS(10));
             // vTaskSuspendAll();
@@ -352,8 +446,7 @@ void DisplayTask() {
                 
                 portDispFlushAreaBuf(x_start, y_start, x_end, y_end, buf);
 
-                bool *fin = (bool *)curOpa.pars[5];
-                *fin = true;
+                disp_notify(curOpa.pars[5]);
 
                 vPortFree(curOpa.pars);
             }
@@ -457,10 +550,7 @@ void DisplayTask() {
                 innerDispVLine(y0, y1, x0, c);
                 innerDispVLine(y0, y1, x1, c);
 
-                if (curOpa.pars[5] != 0) {
-                    bool *fin = (bool *)curOpa.pars[5];
-                    *fin = true;
-                }
+                disp_notify(curOpa.pars[5]);
                 vPortFree(curOpa.pars);
 
             } break;
@@ -474,10 +564,7 @@ void DisplayTask() {
                     innerDispHLine(x0, x1, y, c);
                 }
 
-                if (curOpa.pars[5] != 0) {
-                    bool *fin = (bool *)curOpa.pars[5];
-                    *fin = true;
-                }
+                disp_notify(curOpa.pars[5]);
                 vPortFree(curOpa.pars);
             } break;
             case DISPOPA_SET_INDICATE: {
@@ -494,11 +581,11 @@ void DisplayTask() {
                 uint32_t x_end = curOpa.pars[2];
                 uint32_t y_end = curOpa.pars[3];
                 uint8_t *buf = (uint8_t *)curOpa.pars[4];
-                bool *fin = (bool *)curOpa.pars[5];
+                uint32_t waiter = curOpa.pars[5];
                 portDispReadBackVRAM(x_start, y_start, x_end, y_end, buf);
 
                 vPortFree(curOpa.pars);
-                *fin = true;
+                disp_notify(waiter);
             } break;
             /*
             case DISPOPA_CIRCLE: {
@@ -550,6 +637,7 @@ void DisplayTask() {
             }
 
             // xTaskResumeAll();
+            disp_in_flight = 0;
         }
     }
 }
@@ -557,6 +645,30 @@ void DisplayTask() {
 void DisplayInit() {
     DisplayOpaQueue = xQueueCreate(4, sizeof(DisplayOpaQueue_t));
     portDispDeviceInit();
+}
+
+/* OP-009: stop accepting buffer-carrying ops, then wait until the queue is
+ * empty and the in-flight op finished. Returns false on timeout. */
+bool DisplayBeginSuspend(uint32_t timeout_ms) {
+    TickType_t start = xTaskGetTickCount();
+    bool ok = true;
+    disp_suspended = true;
+    for (;;) {
+        if ((uxQueueMessagesWaiting(DisplayOpaQueue) == 0) && (disp_in_flight == 0)) {
+            break;
+        }
+        if ((xTaskGetTickCount() - start) > pdMS_TO_TICKS(timeout_ms)) {
+            g_disp_wait_to_cnt++;
+            ok = false;
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+    return ok;
+}
+
+void DisplayEndSuspend(void) {
+    disp_suspended = false;
 }
 
 /*

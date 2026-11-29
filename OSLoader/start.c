@@ -71,6 +71,9 @@ extern volatile uint32_t g_pagefault_drop_cnt;
 extern volatile uint32_t g_llapi_drop_cnt;
 extern volatile uint32_t g_llapi_queue_max;
 extern uint32_t g_mtd_timeout_cnt;
+extern volatile uint32_t g_disp_drop_cnt;
+extern volatile uint32_t g_disp_wait_to_cnt;
+extern volatile uint32_t g_disp_max_pending;
 
 uint32_t g_core_temp, g_batt_volt;
 uint32_t g_core_cur_freq_mhz = 1;
@@ -783,11 +786,7 @@ void __attribute__((target("thumb"))) vMainThread_thumb_entry(void *pvParameters
             }
 
             for (int y = 0; y < 128; y += 2) {
-                bool fin;
-                DisplayReadArea(0, y, 255, y + 2, vramBuf, &fin);
-                while (!fin) {
-                    vTaskDelay(pdMS_TO_TICKS(30));
-                }
+                DisplayReadArea(0, y, 255, y + 2, vramBuf, true);
 
                 tud_cdc_write(vramBuf, 256 * 3);
                 tud_cdc_write_flush();
@@ -932,6 +931,7 @@ void vBatteryMon(void *__n) {
             printf("Power Speed:%lu\n", portGetPWRSpeed());
             printf("PF Stats: E:%lu P:%lu D:%lu\n", g_pagefault_enter_cnt, g_pagefault_panic_cnt, g_pagefault_drop_cnt);
             printf("Queue Stats: SWI MaxDepth:%lu Drops:%lu IO_Timeouts:%lu\n", g_llapi_queue_max, g_llapi_drop_cnt, g_mtd_timeout_cnt);
+            printf("Disp Stats: Max:%lu Drops:%lu WaitTO:%lu\n", g_disp_max_pending, g_disp_drop_cnt, g_disp_wait_to_cnt);
         }
         t++;
 

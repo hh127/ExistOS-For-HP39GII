@@ -485,8 +485,19 @@ void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
                 }
                 
                 //portDispFlushAreaBuf(x0, y0, x1, y1, (uint8_t *)vrambuf);
-                DisplayFlushArea(x0, y0, x1, y1, (uint8_t *)vrambuf, false);
+                /* OP-009: synchronous flush keeps the guest buffer valid until copied. */
+                DisplayFlushArea(x0, y0, x1, y1, (uint8_t *)vrambuf, true);
 
+            } break;
+
+            case LL_SWI_DISPLAY_BEGIN_SUSPEND: {
+                if (!DisplayBeginSuspend(500)) {
+                    INFO("Display suspend barrier timeout.\n");
+                }
+            } break;
+
+            case LL_SWI_DISPLAY_END_SUSPEND: {
+                DisplayEndSuspend();
             } break;
 
             case LL_SWI_CLKCTL_GET_DIV: {
