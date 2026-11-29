@@ -143,6 +143,13 @@ volatile uint32_t g_swap_out_cnt = 0;        /* pages written to the swap area *
 volatile uint32_t g_swap_in_cnt = 0;         /* pages read back from the swap area */
 #endif
 
+/* OP-010: ZRAM 回退/直存可观测计数（release 常开，见设计 D5）。
+ * g_zram_oom_cnt / g_swap_* 沿用 OP-039，避免重复计数。 */
+volatile uint32_t g_zram_raw_cnt = 0;          /* 以 1 KB 原页直存 RAM 的页数 */
+volatile uint32_t g_zram_realloc_fail_cnt = 0; /* tlsf_realloc 失败次数（直存与压缩两条路径） */
+volatile uint32_t g_zram_peak_used = 0;        /* TLSF 池已用字节峰值 */
+uint32_t g_mem_cr_samples = 0;                 /* 有效压缩率样本数（饱和 16），供 start.c 均值修正 */
+
 extern volatile bool g_vm_in_pagefault;
 extern volatile uint32_t g_pagefault_drop_cnt;
 
@@ -357,6 +364,48 @@ uint32_t compress_buffer[2 * PAGE_SIZE / (sizeof(uint32_t)) + 12];
 // static qlz_state_decompress decomp_state;
 uint32_t comp_wrkbuffer[2048 / 4];
 
+/* OP-010: ZRAM 槽位低 3 位编码。TLSF 块指针 8 字节对齐（tlsf.c BLOCK_ALIGN=8），
+ * 低 3 位恒为 0，因此可复用低 2 位：
+ *   0        : 空槽
+ *   1        : 页内容已在保留 swap 扇区（ZRAM_SLOT_SWAP）
+ *   ptr | 2  : 原页直存（ZRAM_SLOT_RAW），真实指针 = slot & ZRAM_SLOT_MASK
+ *   其他     : TLSF 压缩块指针（低 3 位为 0）
+ * 注意：ZRAM 是 RAM，且 vmMgr_init 每次启动 memset 槽位表、重建 TLSF 池，
+ * 池内容不跨重启，故不需要页格式版本号；若将来持久化 slot，必须补版本字段。*/
+#define ZRAM_SLOT_SWAP  (1u)
+#define ZRAM_SLOT_RAW   (2u)
+#define ZRAM_SLOT_MASK  (~7u)
+
+/* OP-010: 采样 TLSF 池已用峰值（写回成功后调用，代价一次 get_used_size）。 */
+static inline void zram_sample_peak_used(void) {
+    uint32_t used = (uint32_t)get_used_size(ZRAM);
+    if (used > g_zram_peak_used) {
+        g_zram_peak_used = used;
+    }
+}
+
+/* OP-010: 池满回退——把整页写回保留 swap 扇区。
+ * 先写后释放：FTL 写成功前旧压缩块必须保留；失败返回 -4，槽位与脏位不变。 */
+static inline int zram_swap_overflow(CachePageInfo_t *cache_page, uint32_t ind, uint32_t old_slot) {
+    uint32_t old = old_slot & ZRAM_SLOT_MASK;
+    if (FTL_ReadSector(cache_page->onSector, 1, (uint8_t *)compress_buffer) != 0) {
+        return -4;
+    }
+    memcpy((void *)((uint32_t)compress_buffer + cache_page->sectorOffset),
+           (void *)cache_page->PageOnPhyAddr, PAGE_SIZE);
+    if (FTL_WriteSector(cache_page->onSector, 1, (uint8_t *)compress_buffer) != 0) {
+        return -4;
+    }
+    if (old) {
+        tlsf_free((void *)old);
+    }
+    ZRAMAddress_Tab[ind] = ZRAM_SLOT_SWAP;
+#if OP039_ENABLE
+    g_swap_out_cnt++;
+#endif
+    return 0;
+}
+
 extern uint32_t g_mem_comp_rate[16];
 extern uint32_t g_mem_comp_rate_ptr;
 static inline int save_cache_page(CachePageInfo_t *cache_page) {
@@ -387,30 +436,74 @@ static inline int save_cache_page(CachePageInfo_t *cache_page) {
             cdmp_wrtie(ZRAMAddress_Tab[ind], 0, sz, (void *)compress_buffer);
 #endif
 #if MEM_COMPRESSION_ALGORITHM == MINILZO
-            int ret = lzo1x_1_compress((void *)cache_page->PageOnPhyAddr, PAGE_SIZE, (char *)compress_buffer, &sz, comp_wrkbuffer);
-            if (ret == LZO_E_OK) {
-                lzo_sizeof_dict_t;
-                // printf("comp:%d>%d\n", PAGE_SIZE, sz);
-            } else {
-                printf("COMPERR:%d\n", ret);
-                while (1)
-                    ;
+            int lzo_ret = lzo1x_1_compress((void *)cache_page->PageOnPhyAddr, PAGE_SIZE, (char *)compress_buffer, &sz, comp_wrkbuffer);
+            if (lzo_ret != LZO_E_OK) {
+                /* OP-010: 压缩错误不再 while(1) 挂死，交回缺页出口统一处理（-5 -> FSR_LZO_FAIL） */
+                printf("COMPERR:%d\n", lzo_ret);
+                return -5;
             }
             g_mem_comp_rate[g_mem_comp_rate_ptr++] = sz * 100 / PAGE_SIZE;
             if (g_mem_comp_rate_ptr >= 16) {
                 g_mem_comp_rate_ptr = 0;
             }
+            if (g_mem_cr_samples < 16) {
+                g_mem_cr_samples++;
+            }
 
-            ZRAMAddress_Tab[ind] = (uint32_t)tlsf_realloc((void *)ZRAMAddress_Tab[ind], sz);
-            if(ZRAMAddress_Tab[ind])
-            {
-                memcpy((void *)ZRAMAddress_Tab[ind], (void *)compress_buffer, sz );
-            }else{
+#if ZRAM_DIRECT_STORE
+            if (sz >= ZRAM_RAW_THRESHOLD) {
+                /* OP-010: 不可压缩页原页直存。1 KB 原页成本 1,032 B，比 LZO 最坏块
+                 * 1,168 B 更省，且读侧省掉解压（按 ZRAM_SLOT_RAW 直接 memcpy）。 */
+                void *nblk = tlsf_realloc((void *)(ZRAMAddress_Tab[ind] & ZRAM_SLOT_MASK), PAGE_SIZE);
+                if (nblk) {
+                    memcpy(nblk, (void *)cache_page->PageOnPhyAddr, PAGE_SIZE);
+                    ZRAMAddress_Tab[ind] = (uint32_t)nblk | ZRAM_SLOT_RAW;
+                    g_zram_raw_cnt++;
+                    zram_sample_peak_used();
+                    cache_page->dirty = false;
+                    return 0;
+                }
+                g_zram_realloc_fail_cnt++;
+#if ZRAM_SWAP_OVERFLOW
+                if (zram_swap_overflow(cache_page, ind, ZRAMAddress_Tab[ind]) == 0) {
+                    cache_page->dirty = false;
+                    return 0;
+                }
+                return -4;
+#else
 #if OP039_ENABLE
                 g_zram_oom_cnt++;
 #endif
                 printf("ZRAM OOM!\n");
                 return -2;
+#endif
+            }
+#endif
+            {
+                /* OP-010: 事务化写回——先保留旧块，realloc 成功才落槽；失败时旧块
+                 * 仍有效（不再丢指针），转 swap 溢出或 -2。 */
+                void *old = (void *)(ZRAMAddress_Tab[ind] & ZRAM_SLOT_MASK);
+                void *nblk = tlsf_realloc(old, sz);
+                if (nblk) {
+                    memcpy(nblk, (void *)compress_buffer, sz);
+                    ZRAMAddress_Tab[ind] = (uint32_t)nblk;
+                    zram_sample_peak_used();
+                } else {
+                    g_zram_realloc_fail_cnt++;
+#if ZRAM_SWAP_OVERFLOW
+                    if (zram_swap_overflow(cache_page, ind, ZRAMAddress_Tab[ind]) == 0) {
+                        cache_page->dirty = false;
+                        return 0;
+                    }
+                    return -4;
+#else
+#if OP039_ENABLE
+                    g_zram_oom_cnt++;
+#endif
+                    printf("ZRAM OOM!\n");
+                    return -2;
+#endif
+                }
             }
             
             //cdmp_free(ZRAMAddress_Tab[ind]);
@@ -788,6 +881,24 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
                             currentFault.FSR = FSR_SWAP_NOTENABLE;
                             pagefault_fail(&currentFault, "SWAP NOT ENABLE");
                             break;
+                        }else if(ret == -4)
+                        {
+                            /* OP-010: 直存/压缩块均失败且 swap 溢出写 FTL 失败 */
+                            currentFault.FSR = FSR_ZRAM_OVERFLOW_FAIL;
+                            pagefault_fail(&currentFault, "ZRAM OVERFLOW FAIL");
+                            break;
+                        }else if(ret == -5)
+                        {
+                            /* OP-010: LZO 压缩错误（原为 while(1) 挂死） */
+                            currentFault.FSR = FSR_LZO_FAIL;
+                            pagefault_fail(&currentFault, "LZO COMPRESS FAIL");
+                            break;
+                        }else if(ret == -6)
+                        {
+                            /* OP-010: swap 溢出页读 FTL 失败 */
+                            currentFault.FSR = FSR_SWAP_IO_ERR;
+                            pagefault_fail(&currentFault, "SWAP IO ERROR");
+                            break;
                         }
                         if (CachePageVRAMCur->mapToVirtAddr) {
                             mmu_unmap_page(CachePageVRAMCur->mapToVirtAddr);
@@ -799,7 +910,24 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
                         CachePageVRAMCur->dirty = false;
                         uint32_t zram_ind = (CachePageVRAMCur->onSector * 2048 + CachePageVRAMCur->sectorOffset) / PAGE_SIZE;
                         if ((zram_ind < (ZRAM_COMPRESSED_SIZE / PAGE_SIZE))) {
-                            if (ZRAMAddress_Tab[zram_ind]) {
+                            uint32_t slot = ZRAMAddress_Tab[zram_ind];
+                            if (slot == ZRAM_SLOT_SWAP) {
+                                /* OP-010: 池满溢出的页，按保留 swap 扇区读回；FTL 错误不再静默 */
+#if OP039_ENABLE
+                                g_swap_in_cnt++;
+#endif
+                                if (FTL_ReadSector(CachePageVRAMCur->onSector, 1, (uint8_t *)compress_buffer) != 0) {
+                                    currentFault.FSR = FSR_SWAP_IO_ERR;
+                                    pagefault_fail(&currentFault, "SWAP IO ERROR");
+                                    break;
+                                }
+                                memcpy((uint8_t *)CachePageVRAMCur->PageOnPhyAddr,
+                                       (void *)((uint32_t)compress_buffer + CachePageVRAMCur->sectorOffset), PAGE_SIZE);
+                            } else if (slot & ZRAM_SLOT_RAW) {
+                                /* OP-010: 原页直存，直接拷贝，不经过解压 */
+                                memcpy((void *)CachePageVRAMCur->PageOnPhyAddr,
+                                       (void *)(slot & ZRAM_SLOT_MASK), PAGE_SIZE);
+                            } else if (slot) {
 // memset((void *)CachePageVRAMCur->PageOnPhyAddr, 0, PAGE_SIZE);
 // printf("free:%d\n", zram_ind);
 // cdmp_read(ZRAMAddress_Tab[zram_ind], 0, PAGE_SIZE, (void *)CachePageVRAMCur->PageOnPhyAddr);
@@ -807,14 +935,14 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
 // qlz_decompress(compress_buffer, (void *)CachePageVRAMCur->PageOnPhyAddr, &decomp_state);
 // memset(workbuf_comp, 0xFF, sizeof(workbuf_comp));
 #if MEM_COMPRESSION_ALGORITHM == QUICKLZ
-                                qlz_decompress(cdmp_get_memblock(ZRAMAddress_Tab[zram_ind]), (void *)CachePageVRAMCur->PageOnPhyAddr, (qlz_state_decompress *)&decomp_state);
+                                qlz_decompress(cdmp_get_memblock((void *)(slot & ZRAM_SLOT_MASK)), (void *)CachePageVRAMCur->PageOnPhyAddr, (qlz_state_decompress *)&decomp_state);
 #endif
 #if MEM_COMPRESSION_ALGORITHM == MINILZO
                                 uint32_t sz;
                                 //int ret = lzo1x_decompress(cdmp_get_memblock(ZRAMAddress_Tab[zram_ind]),
                                 //                           cdmp_memblock_size(ZRAMAddress_Tab[zram_ind]),
                                 //                           (void *)CachePageVRAMCur->PageOnPhyAddr, &sz, NULL);
-                                int ret = lzo1x_decompress(((void *)ZRAMAddress_Tab[zram_ind]),
+                                int ret = lzo1x_decompress(((void *)(slot & ZRAM_SLOT_MASK)),
                                                            PAGE_SIZE,
                                                            (void *)CachePageVRAMCur->PageOnPhyAddr, &sz, NULL);
                                 if ((ret == LZO_E_OK) || (ret == LZO_E_INPUT_NOT_CONSUMED) || (ret == LZO_E_INPUT_OVERRUN)) {
@@ -826,7 +954,7 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
                                 }
 #endif
 #if MEM_COMPRESSION_ALGORITHM == NONE
-                                cdmp_read(ZRAMAddress_Tab[zram_ind], 0, PAGE_SIZE, (void *)CachePageVRAMCur->PageOnPhyAddr);
+                                cdmp_read((void *)(slot & ZRAM_SLOT_MASK), 0, PAGE_SIZE, (void *)CachePageVRAMCur->PageOnPhyAddr);
 #endif
 
                                 // cdmp_free(ZRAMAddress_Tab[zram_ind]);

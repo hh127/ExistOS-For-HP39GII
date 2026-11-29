@@ -85,6 +85,10 @@ extern volatile uint32_t g_zram_oom_cnt;
 extern volatile uint32_t g_zram_oom_panic_cnt;
 extern volatile uint32_t g_swap_out_cnt;
 extern volatile uint32_t g_swap_in_cnt;
+extern volatile uint32_t g_zram_raw_cnt;
+extern volatile uint32_t g_zram_realloc_fail_cnt;
+extern volatile uint32_t g_zram_peak_used;
+extern uint32_t g_mem_cr_samples;
 #endif
 
 uint32_t g_core_temp, g_batt_volt;
@@ -134,11 +138,15 @@ void printTaskList() {
     printf("PWD_BATTCHRG:%d\n", HW_POWER_CHARGE.B.PWD_BATTCHRG);
     printf("RTC:%ld\n", rtc_get_seconds());
 
-    for (int i = 0; i < 16; i++) {
-        mem_cr += g_mem_comp_rate[i];
+    /* OP-010: 只对有效样本求均值；旧的"恒除 16 累加"会随历史漂移且初期被未初始化样本拉低。 */
+    {
+        uint32_t n = g_mem_cr_samples < 16 ? g_mem_cr_samples : 16;
+        uint32_t sum = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            sum += g_mem_comp_rate[i];
+        }
+        mem_cr = n ? (float)sum / (100.0f * (float)n) : 0.0f;
     }
-    mem_cr /= 16.0f;
-    mem_cr /= 100.0f;
     printf("Memory Compression Rate:%d.%02d\n", (int)mem_cr, (int)(mem_cr * 100.0f));
     printf("=============================================\r\n\n");
 
@@ -999,12 +1007,14 @@ void vBatteryMon(void *__n) {
                     comp_rate += g_mem_comp_rate[ci];
                 }
                 comp_rate /= 16;
-                printf("Mem Stats: HeapMin:%lu ZRAM:%lu/%lu Cr:%lu%% ZOOM:%lu ZOOMp:%lu SwpOut:%lu SwpIn:%lu\n",
+                printf("Mem Stats: HeapMin:%lu ZRAM:%lu/%lu Cr:%lu%% ZOOM:%lu ZOOMp:%lu SwpOut:%lu SwpIn:%lu Raw:%lu RFail:%lu Peak:%lu\n",
                        (unsigned long)g_heap_free_min,
                        (unsigned long)(zram_total - zram_free), (unsigned long)zram_total,
                        (unsigned long)comp_rate,
                        (unsigned long)g_zram_oom_cnt, (unsigned long)g_zram_oom_panic_cnt,
-                       (unsigned long)g_swap_out_cnt, (unsigned long)g_swap_in_cnt);
+                       (unsigned long)g_swap_out_cnt, (unsigned long)g_swap_in_cnt,
+                       (unsigned long)g_zram_raw_cnt, (unsigned long)g_zram_realloc_fail_cnt,
+                       (unsigned long)g_zram_peak_used);
             }
 #endif
 #if OP039_STACK_WM
