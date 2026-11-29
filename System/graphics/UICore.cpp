@@ -373,6 +373,7 @@ void UI_Suspend() {
 
 void UI_Resume() {
     uidisp->restoreBuffer();
+    uidisp->invalidateAll(); /* OP-009d: full repaint after resume */
 }
 
 void refreshIndicator() {

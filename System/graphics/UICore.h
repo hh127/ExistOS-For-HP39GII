@@ -151,7 +151,21 @@ public:
         if (!disp_buf) {
             this->disp_buf = (uint8_t *)pvPortMalloc(disp_w * disp_h);
             this->disp_emergency = false;
+            if (this->disp_buf) {
+                memset(this->disp_buf, 0xff, (size_t)disp_w * disp_h); /* OP-009d: undrawn pixels must be background */
+            }
         }
+    }
+
+    /* OP-009d: force a full repaint after resume */
+    void invalidateAll() {
+        if (!disp_buf) {
+            return;
+        }
+        for (int i = 0; i < 4; i++) {
+            this->dirty_mask[i] = 0xFFFFFFFFu;
+        }
+        this->dirty_any = true;
     }
 
     void draw_point(uint32_t x, uint32_t y, uint8_t c) {
