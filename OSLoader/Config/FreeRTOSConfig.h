@@ -41,6 +41,19 @@
  *----------------------------------------------------------*/
 #include <stdint.h>
 
+/* OP-039: observability master switch (0 = no measurement, no output). */
+#ifndef OP039_ENABLE
+#define OP039_ENABLE 1
+#endif
+/* OP-039: loader task stack high-water marks (words). */
+#ifndef OP039_STACK_WM
+#define OP039_STACK_WM OP039_ENABLE
+#endif
+/* OP-039: 1 = one line per task, 0 = single minimum line. */
+#ifndef OP039_VERBOSE_TASKS
+#define OP039_VERBOSE_TASKS 0
+#endif
+
 #define configUSE_TIME_SLICING 1
 #define configUSE_PORT_OPTIMISED_TASK_SELECTION		1
 #define configUSE_PREEMPTION			1
@@ -115,7 +128,11 @@ to exclude the API function. */
 #define INCLUDE_vTaskDelay                      1
 #define INCLUDE_xTaskGetSchedulerState          0
 #define INCLUDE_xTaskGetCurrentTaskHandle       1
+#if OP039_STACK_WM
+#define INCLUDE_uxTaskGetStackHighWaterMark     1
+#else
 #define INCLUDE_uxTaskGetStackHighWaterMark     0
+#endif
 #define INCLUDE_xTaskGetIdleTaskHandle          1
 #define INCLUDE_eTaskGetState                   0
 #define INCLUDE_xEventGroupSetBitFromISR        1

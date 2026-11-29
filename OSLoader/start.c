@@ -134,6 +134,44 @@ void printTaskList() {
     // cdmp_dump_layout();
 }
 
+#if OP039_STACK_WM
+/* OP-039: loader task stack high-water marks (words). configUSE_TRACE_FACILITY
+ * is 0 here, so vTaskList() is unavailable; uxTaskGetStackHighWaterMark() with
+ * xTaskGetHandle() gives the same minimum-free figure per named task. */
+static const char *const op039_task_names[] = {
+    "Status Print", "MTD Svc", "FTL Svc", "Display Svc", "USB Log",
+    "TinyUSB", "VM Svc", "Keys Svc", "LLAPI Svc", "LLIRQ Svc",
+    "System", "Battery Mon", "Main Thread", "Tmr Svc", "IDLE"
+};
+
+void printStackStats() {
+    UBaseType_t min_free = (UBaseType_t)-1;
+    const char *min_name = "?";
+    unsigned i;
+    for (i = 0; i < sizeof(op039_task_names) / sizeof(op039_task_names[0]); i++) {
+        TaskHandle_t h = xTaskGetHandle(op039_task_names[i]);
+        if (h == NULL) {
+            continue;
+        }
+        UBaseType_t free_words = uxTaskGetStackHighWaterMark(h);
+        if (OP039_VERBOSE_TASKS) {
+            printf("Stk %-12s Free:%lu Size:%lu\n", op039_task_names[i],
+                   (unsigned long)free_words, (unsigned long)configMINIMAL_STACK_SIZE);
+        }
+        if (free_words < min_free) {
+            min_free = free_words;
+            min_name = op039_task_names[i];
+        }
+    }
+    if (min_free == (UBaseType_t)-1) {
+        printf("Stk Stats: none\n");
+        return;
+    }
+    printf("Stk Stats: Min:%s Free:%lu Size:%lu\n", min_name,
+           (unsigned long)min_free, (unsigned long)configMINIMAL_STACK_SIZE);
+}
+#endif
+
 void vTask1(void *pvParameters) {
     // printf("Start vTask1\n");
     int c = 0;
@@ -932,6 +970,11 @@ void vBatteryMon(void *__n) {
             printf("PF Stats: E:%lu P:%lu D:%lu\n", g_pagefault_enter_cnt, g_pagefault_panic_cnt, g_pagefault_drop_cnt);
             printf("Queue Stats: SWI MaxDepth:%lu Drops:%lu IO_Timeouts:%lu\n", g_llapi_queue_max, g_llapi_drop_cnt, g_mtd_timeout_cnt);
             printf("Disp Stats: Max:%lu Drops:%lu WaitTO:%lu\n", g_disp_max_pending, g_disp_drop_cnt, g_disp_wait_to_cnt);
+#if OP039_STACK_WM
+            if (t % 30 == 0) {
+                printStackStats();
+            }
+#endif
         }
         t++;
 

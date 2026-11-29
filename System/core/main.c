@@ -48,6 +48,48 @@ void enableMemSwap(bool enable) {
 
 volatile unsigned long ulHighFrequencyTimerTicks;
 
+#if OP039_ENABLE
+/* OP-039: .sys_stack high-water marks.
+ * The 4 KiB .sys_stack region (Script/sys_ld.script:104-108) backs the IRQ
+ * handler stack ([SYSTEM_STACK-0x500, SYSTEM_STACK)) and the SWI handler stack
+ * ([SYSTEM_STACK-0x1000, SYSTEM_STACK-0x500), see main() below). Boot code uses
+ * the region while the scheduler starts, so the first printTaskList() call
+ * paints the whole region with 0xA5 with guest IRQs masked; every later scan
+ * reports the deepest word overwritten since that moment. */
+extern uint32_t SYSTEM_STACK; // in ld script
+#define OP039_SYS_STACK_SIZE  0x1000u
+#define OP039_SYS_STACK_SPLIT 0x500u
+#define OP039_STACK_PATTERN   0xA5A5A5A5u
+static uint32_t op039_stack_filled = 0;
+
+static void op039_stack_fill(void) {
+    uint32_t top = (uint32_t)&SYSTEM_STACK;
+    uint32_t *p;
+    if (op039_stack_filled) {
+        return;
+    }
+    ll_enable_irq(false); /* no exception handler may use the region meanwhile */
+    for (p = (uint32_t *)(top - OP039_SYS_STACK_SIZE); (uint32_t)p < top; p++) {
+        *p = OP039_STACK_PATTERN;
+    }
+    op039_stack_filled = 1;
+    ll_enable_irq(true);
+}
+
+static uint32_t op039_stack_used(uint32_t region_lo, uint32_t region_hi) {
+    uint32_t *p;
+    if (!op039_stack_filled) {
+        return 0;
+    }
+    for (p = (uint32_t *)region_lo; (uint32_t)p < region_hi; p++) {
+        if (*p != OP039_STACK_PATTERN) {
+            return region_hi - (uint32_t)p;
+        }
+    }
+    return 0;
+}
+#endif
+
 char pcWriteBuffer[4096];
 void printTaskList() {
 
@@ -76,6 +118,18 @@ void printTaskList() {
     printf("Compression_rate: %.2f\n", mem_cmpr);
     printf("SRAM Heap Pre-allocated: %d KB\n", getOnChipHeapAllocated() / 1024);
     printf("Swap Heap Pre-allocated: %d KB\n", getSwapMemHeapAllocated() / 1024);
+#if OP039_ENABLE
+    {
+        uint32_t top;
+        op039_stack_fill();
+        top = (uint32_t)&SYSTEM_STACK;
+        printf("SysStk: IRQ:%lu/%u SVC:%lu/%u\n",
+               (unsigned long)op039_stack_used(top - OP039_SYS_STACK_SPLIT, top),
+               (unsigned)OP039_SYS_STACK_SPLIT,
+               (unsigned long)op039_stack_used(top - OP039_SYS_STACK_SIZE, top - OP039_SYS_STACK_SPLIT),
+               (unsigned)(OP039_SYS_STACK_SIZE - OP039_SYS_STACK_SPLIT));
+    }
+#endif
     //    printf("Free memory:   %d Bytes\n", (unsigned int)xPortGetFreeHeapSize());
 }
 

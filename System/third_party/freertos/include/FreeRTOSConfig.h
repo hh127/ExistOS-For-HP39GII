@@ -29,6 +29,12 @@
 #define FREERTOS_CONFIG_H
 
 #include "sys_llapi.h"
+
+/* OP-039: observability master switch (0 = no extra measurement/output). */
+#ifndef OP039_ENABLE
+#define OP039_ENABLE 1
+#endif
+
 /*-----------------------------------------------------------
  * Application specific definitions.
  *
