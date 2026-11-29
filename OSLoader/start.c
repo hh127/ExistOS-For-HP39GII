@@ -75,6 +75,18 @@ extern volatile uint32_t g_disp_drop_cnt;
 extern volatile uint32_t g_disp_wait_to_cnt;
 extern volatile uint32_t g_disp_max_pending;
 
+#if OP039_ENABLE
+extern volatile uint32_t g_tick_gen_cnt;
+extern volatile uint32_t g_tick_skip_cnt;
+extern volatile uint32_t g_llirq_max_depth;
+extern volatile uint32_t g_llirq_reset_drop;
+extern volatile uint32_t g_heap_free_min;
+extern volatile uint32_t g_zram_oom_cnt;
+extern volatile uint32_t g_zram_oom_panic_cnt;
+extern volatile uint32_t g_swap_out_cnt;
+extern volatile uint32_t g_swap_in_cnt;
+#endif
+
 uint32_t g_core_temp, g_batt_volt;
 uint32_t g_core_cur_freq_mhz = 1;
 
@@ -967,9 +979,34 @@ void vBatteryMon(void *__n) {
             // printf("VBG: %d mV\n", (int)(portLRADCConvCh(2, 5) * 0.45));
             printf("Core Temp: %d ℃\n", coreTemp);
             printf("Power Speed:%lu\n", portGetPWRSpeed());
+#if OP039_ENABLE
+            printf("PF Stats: E:%lu P:%lu D:%lu VRAM:%lu VROM:%lu\n", g_pagefault_enter_cnt, g_pagefault_panic_cnt, g_pagefault_drop_cnt, g_page_vram_fault_cnt, g_page_vrom_fault_cnt);
+#else
             printf("PF Stats: E:%lu P:%lu D:%lu\n", g_pagefault_enter_cnt, g_pagefault_panic_cnt, g_pagefault_drop_cnt);
+#endif
+#if OP039_ENABLE
+            printf("Queue Stats: SWI MaxDepth:%lu Drops:%lu IO_Timeouts:%lu IRQMax:%lu IRQResetDrop:%lu TickGen:%lu TickSkip:%lu\n", g_llapi_queue_max, g_llapi_drop_cnt, g_mtd_timeout_cnt, g_llirq_max_depth, g_llirq_reset_drop, g_tick_gen_cnt, g_tick_skip_cnt);
+#else
             printf("Queue Stats: SWI MaxDepth:%lu Drops:%lu IO_Timeouts:%lu\n", g_llapi_queue_max, g_llapi_drop_cnt, g_mtd_timeout_cnt);
+#endif
             printf("Disp Stats: Max:%lu Drops:%lu WaitTO:%lu\n", g_disp_max_pending, g_disp_drop_cnt, g_disp_wait_to_cnt);
+#if OP039_ENABLE
+            {
+                uint32_t zram_free = 0, zram_total = 0, comp_rate = 0;
+                int ci;
+                zram_info(&zram_free, &zram_total);
+                for (ci = 0; ci < 16; ci++) {
+                    comp_rate += g_mem_comp_rate[ci];
+                }
+                comp_rate /= 16;
+                printf("Mem Stats: HeapMin:%lu ZRAM:%lu/%lu Cr:%lu%% ZOOM:%lu ZOOMp:%lu SwpOut:%lu SwpIn:%lu\n",
+                       (unsigned long)g_heap_free_min,
+                       (unsigned long)(zram_total - zram_free), (unsigned long)zram_total,
+                       (unsigned long)comp_rate,
+                       (unsigned long)g_zram_oom_cnt, (unsigned long)g_zram_oom_panic_cnt,
+                       (unsigned long)g_swap_out_cnt, (unsigned long)g_swap_in_cnt);
+            }
+#endif
 #if OP039_STACK_WM
             if (t % 30 == 0) {
                 printStackStats();
