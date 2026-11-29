@@ -4,6 +4,8 @@
 
 #include "SystemUI.h"
 
+#include "sys_llapi.h"
+
 #include "debug.h"
 #include "keyboard_gii39.h"
 
@@ -313,12 +315,14 @@ void SystemUIRefresh()
 
 void SystemUISuspend() {
     vTaskSuspend(pUITask);
+    ll_disp_begin_suspend();
     UI_Suspend();
 
 }
 
 void SystemUIResume() {
     UI_Resume();
+    ll_disp_end_suspend();
     vTaskResume(pUITask);
     ll_disp_set_indicator(0, -1);
     SystemUIRefresh();

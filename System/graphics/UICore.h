@@ -19,6 +19,7 @@ typedef struct UI_Rect {
 class UI_Display {
 private:
     uint8_t *disp_buf;
+    bool disp_emergency;
     int disp_w, disp_h;
     void (*drawf)(uint8_t *buf, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1);
     inline void buf_set(uint32_t x, uint32_t y, uint8_t c) {
@@ -32,6 +33,7 @@ public:
     UI_Display(int display_width, int display_height, void (*drawf)(uint8_t *buf, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1)) {
         printf("Create UI Display.\n");
         this->disp_buf = (uint8_t *)pvPortMalloc(display_width * display_height);
+        this->disp_emergency = false;
         this->drawf = drawf;
         this->disp_w = display_width;
         this->disp_h = display_height;
@@ -41,11 +43,14 @@ public:
 
     void emergencyBuffer() {
         disp_buf = (uint8_t *)(RAM_BASE + BASIC_RAM_SIZE - 33 * 1024);
+        disp_emergency = true;
     }
 
     void releaseBuffer() {
         if (disp_buf) {
-            vPortFree(disp_buf);
+            if (!disp_emergency) {
+                vPortFree(disp_buf);
+            }
             disp_buf = NULL;
         }
     }
@@ -53,6 +58,7 @@ public:
     void restoreBuffer() {
         if (!disp_buf) {
             this->disp_buf = (uint8_t *)pvPortMalloc(disp_w * disp_h);
+            this->disp_emergency = false;
         }
     }
 
