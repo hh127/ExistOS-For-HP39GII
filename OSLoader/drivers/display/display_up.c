@@ -111,7 +111,10 @@ static bool DisplayReadAreaInternal(uint32_t x_start, uint32_t y_start, uint32_t
 }
 
 bool DisplayReadArea(uint32_t x_start, uint32_t y_start, uint32_t x_end, uint32_t y_end, uint8_t *buf, bool block) {
-    if (disp_suspended) {
+    /* OP-009c: gate asynchronous ops only. A blocking op is synchronous with the
+     * guest SWI (llapi.c 同步 flush) and cannot outlive a suspend, so gating it
+     * only dropped every KhiCAS flush (OP-009b regression: Drops 0->33401). */
+    if (disp_suspended && !block) {
         g_disp_drop_cnt++;
         return false;
     }
@@ -119,7 +122,10 @@ bool DisplayReadArea(uint32_t x_start, uint32_t y_start, uint32_t x_end, uint32_
 }
 
 bool DisplayFlushArea(uint32_t x_start, uint32_t y_start, uint32_t x_end, uint32_t y_end, uint8_t *buf, bool block) {
-    if (disp_suspended) {
+    /* OP-009c: gate asynchronous ops only. A blocking op is synchronous with the
+     * guest SWI (llapi.c 同步 flush) and cannot outlive a suspend, so gating it
+     * only dropped every KhiCAS flush (OP-009b regression: Drops 0->33401). */
+    if (disp_suspended && !block) {
         g_disp_drop_cnt++;
         return false;
     }
