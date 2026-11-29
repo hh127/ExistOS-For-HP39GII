@@ -368,3 +368,79 @@ volatile uint32_t g_temp_c5_double_free = 0;                 /* TEMP C5-ii */
 - 未执行：**C4-b 8 循环压测**（本批仅 1–2 循环）、C5（异步回退+缓冲中毒注入）、C6（跳过 barrier 注入）——建议在 OP-032 前补齐。
 - 回滚：`git revert 8a181fe`，随后重跑 clean build + `op009c-final2` + `op009c-golden` 三条门禁。
 - 清理核对：`TEMP OP009C|temp_op009c` 全仓 **0 命中**（TEMP A 内联探针因 loader 状态任务在 guest 接管后停止打印而未取得串口输出，已整体撤销，未入库）；源码改动仅 `display_up.c` 一个文件。
+
+## 14. 实施记录：C4-b / C5 / C6（2026-11-29）
+
+> 环境：`build-125-opt` @ `e35d5fa`（OP-007 之后），**无固件改动**；C5/C6 全为 TEMP 注入，实验后已还原（`TEMP C5|TEMP C6|g_temp_` 全仓 0 命中，`git status` 干净）；`git_head` 证据均为 `e35d5fa`、`git_dirty` 仅注入轮为 true。
+> 仓外工具增强：`out/emu03/emu03.py` 新增 `--diff-ref <golden>/<set>/<filename>`，把**每一帧**与指定基准帧按同一 crop/阈值逐像素比对并输出 ratio（不改变 verdict），用于逐循环“回到桌面”判定；`--diff-crop` 仍为 `22,190,553,409`。
+
+### 14.1 C4-b：挂起/恢复循环（B1–B5）
+
+运行（600 ms 按住；`f2@142` 格式化后进桌面）：
+
+| tag | 秒 | 动作 | 结果 |
+| :--- | ---: | :--- | :--- |
+| `op009-c4b-probe1` | 250 | `f2@142` → `enter@170/182` → `shift@200,esc@201,home@205/208/211/214` | **进入 OK**（`KhiCAS STACK ADDR:02031588`、任务表 `KhiCAS R`/`UICore S`）；**退出 OK**（t=228/242 截图回到桌面）；`Drops` 全程 0、panic 0 |
+| `op009-c4b-run1` | 300 | 2 循环（enter 165/177 → shift195,esc196,home200/203/206/209 → 230；enter240/252 → shift270,esc271,home275/278/281/284 → 299） | 2 次进入均成功（`KhiCAS_STACK`=2）、2 次退出回到桌面；`Drops`=0、`WaitTO`=0、`Max`=0、barrier timeout=0、panic=0 |
+| `op009-c4b-run2` | 300 | 同上 | 第 1 次进入后退出**失败**：t=230…299 画面恒定（ratio 0.1792），任务表无 `UICore R`；KhiCAS 屏上出现内部 **`memory error`** 对话框 |
+| `op009-c4b-cycle4`（早期） | 290 | 4 循环激进时序 | 第 1 次退出未完成即第 2 次 ENTER → UICore 恢复但 KhiCAS 未退出（UICore CPU 81–84%），画面恒定 0.8538 |
+| `op009-c4b-homeonly` | 235 | enter 后仅 `home×4`（无 SHIFT+ON） | **HOME 单独不能退出**；KhiCAS 显示 `memory error`（`shot-225.png`） |
+
+判据核对：
+
+- **B1（退出确认）— 部分通过**：成功轮次可观测 `UICore S`→（退出后）桌面恢复；失败轮次 KhiCAS 任务残留。
+- **B2（恢复后画面）— FAIL（可复现）**：退出成功后的桌面 vs `desktop2/shot-200`：`probe1 t=242` **0.0184**（2,138 px）、`run1 t=230/240` **0.0183**（2,126 px），均 > 0.005；差异高度集中：**LCD 行 y=374–377 全宽 504–512 px** + **列 x=32/33**（另一次 x≈518）。第二次循环恢复后为 0.0068（786 px）。两次独立运行的残差量级一致 ⇒ 不是采样抖动。
+- **B3（计数稳定）— 通过**：`Drops` 全程增量 0、`WaitTO` 0、`Max` 0。
+- **B4（无异常）— 通过**：无 `Display suspend barrier timeout.`、无 panic/psense/timeout。
+- **B5（资源）— 未测**：未开启堆检查；但失败轮 KhiCAS 自身报 `memory error`，属 guest 侧内存压力，不是本 OP 资源回归的直接证据（见 §14.5 V7）。
+
+**结论**：C4-b 的“进入 + 挂起”已稳定；“退出 + 恢复”可成功但不稳定（SHIFT+ON → HOME×N 丢键/内存不足时会停在 KhiCAS `memory error`）；且恢复后桌面存在**稳定的细线残差**（0.0183–0.0184），疑为 `UI_Resume` 后不完全重绘（窗口边框行/列未被重画，新 `disp_buf` 中是旧堆残留）。8 循环目标在 300 s 上限 + 142 s 才到格式化提示的约束下不可达（每轮 ≈45–50 s，最多 2 轮/run）；需先解决退出稳定性与残差，见 §14.6 建议 OP-009d。
+
+### 14.2 C5：悬垂缓冲注入（TEMP C5-i，注入→FAIL→还原→PASS）
+
+注入（`llapi.c` 的 `LL_SWI_DISPLAY_FLUSH`）：`DisplayFlushArea(..., false)` 恢复异步 + 返回前 `memset(vrambuf, 0x5A, bufSize)` 模拟调用者立即复用缓冲。
+
+| 轮次 | tag | 构建 | 结果 |
+| :--- | :--- | :--- | :--- |
+| 注入 | `op009-c5i` | dirty=true | verdict **FAIL**；t=200/230/260 三帧 vs golden **ratio 0.9587**（changed 111,482/116,289）、`distinct_frames=1`；panic 0 |
+| 还原 | `op009-c5i-restored` | `git checkout` 后重建，dirty=false | verdict **PASS**；三帧 **ratio 0.0000**（0 像素差异），`distinct_frames=4` |
+
+结论：M1（通知化）+ M2（同步 flush）确实把“调用者返回后仍在使用缓冲”的窗口关闭；注入后立即呈确定性花屏，还原后逐像素回到 golden。**V6 已答**。
+
+### 14.3 C6：跳过 drain barrier 注入（null / combined）
+
+注入（`display_up.c` 的 `DisplayBeginSuspend` 起始处）：计数并直接 `disp_suspended=true; return true;`，跳过队列排空/在飞等待；并打印每次调用时的 `q`/`inflight`/`dirty`。
+
+| 形态 | tag | 结果 |
+| :--- | :--- | :--- |
+| C6-null（M2 仍同步） | `op009-c6null` / `op009-c6null2` | verdict **PASS**，panic 0；`op009-c6null2` 串口 `TEMP C6 call q=0 inflight=0 dirty=0`（本次挂起瞬间队列为空且在飞=0 ⇒ 跳过 barrier 未引入可见风险，barrier 属纵深防御）；`UICore S` 出现 6 次，确认挂起路径被走到 |
+| C6-combined（C6 + C5-i 异步+中毒） | `op009-c6combined` | 画面 **ratio 0.9587** 全帧恒定、`Drops` 峰值 11、panic 0 ⇒ 危险来源是 C5-i 的异步语义（与 §14.2 一致）；C6 本身未观测到 dirty 窗口 |
+
+结论：在可观测的挂起瞬间，队列/在飞均为空，barrier 未成为唯一防线；**C6-null 通过、C6-combined 为注入态 FAIL（由 C5-i 主导）**。`q/inflight` 在真实重绘负载下可能短暂非 0，建议真机复测（V5）。
+
+### 14.4 TEMP 清理与最终门禁（还原后）
+
+- `TEMP C5|TEMP C6|g_temp_` 全仓源码命中 **0**；`git status --porcelain` 空；`build/` 重建后 `git_head=e35d5fa`、`dirty=false`。
+- EMU-02 `op009-c4c6-final`（120 s，`-SkipBuild`）：**PASS**，417 行，markers 全齐、panic·timeout·psense·noSystem·interrupted 全 0。
+- EMU-03 `op009-c4c6-golden`（250 s，`142,f2@142,200,230`）：**PASS**，t=200/230 **ratio=0.0000**。
+
+### 14.5 V 条目更新
+
+- **V1**（SHIFT/ON 通路）→ 已闭环：600 ms 按住可稳定进入/退出（退出需 `SHIFT+ON` 后再按 `HOME` 若干次）；残留不稳定点为 KhiCAS 自身内存与按键丢弃。
+- **V2**（009c 三方案取舍）→ 维持 `!block` 放行方案，C4-a/C4-b 均无 barrier 超时。
+- **V3**（`WaitTO` 偶发 1）→ 本轮 C4-b 全程 0，仍按“不增长”判据。
+- **V5**（真机压测）→ 未做；C4-b/C6 的退出与内存问题需真机复核。
+- **V6**（C5 注入能否被捕获）→ **已答**（见 §14.2）。
+- **V7**（C6-combined 是否需放大窗口）→ **已答**：无需放大；异步语义( C5-i )本身即决定性差异；KhiCAS `memory error` 属 guest 侧内存，建议另立观测（可用 OP-039 HeapMin/ZRAM 指标跟踪）。
+- **V8**（emu03 扩展）→ **已做**：仓外新增 `--diff-ref`，仅逐帧报告 ratio，不改变 verdict；未改 golden。
+
+### 14.6 剩余与建议
+
+1. **OP-009d（建议，待批）**：修复“恢复后桌面细线残差”。候选最小改动：`UI_Resume()`/`SystemUIRefresh()` 路径在恢复后强制整屏失效重绘（如 `mark_rows(0, disp_h-1)` + 重画窗口边框），目标 C4-b B2 达到 ≤0.005。属 guest 侧 `UICore.h/.cpp`（GBK）改动，需单独立项与门禁。
+2. **C4-b 8 循环**：待退出稳定性（KhiCAS 内存/丢键）与 300 s 上限问题解决后补；当前证据 N=2 次成功循环/轮、2 轮成功。
+3. **真机**：V5 的 10 次进出与 C6 的 `q/inflight≠0` 场景。
+
+### 14.7 回滚
+
+无固件改动，回滚仅需 `git revert` 本文档 commit；TEMP 注入未入库，已按 §9 清理。
+
