@@ -22,6 +22,29 @@ private:
     bool disp_emergency;
     int disp_w, disp_h;
     void (*drawf)(uint8_t *buf, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1);
+    /* OP-032: dirty row bitmap (127 rows -> 16 B) + per-cycle band flush. */
+    uint32_t dirty_mask[4];
+    bool dirty_any;
+    bool batch_enabled;
+    inline void mark_rows(uint32_t y0, uint32_t y1) {
+        if (!this->disp_buf) {
+            return;
+        }
+        if (y0 >= (uint32_t)this->disp_h) {
+            return;
+        }
+        if (y1 >= (uint32_t)this->disp_h) {
+            y1 = (uint32_t)this->disp_h - 1;
+        }
+        if (!this->batch_enabled) {
+            this->drawf(&this->disp_buf[y0 * this->disp_w], 0, y0, this->disp_w - 1, y1);
+            return;
+        }
+        for (uint32_t y = y0; y <= y1; y++) {
+            this->dirty_mask[y >> 5] |= (1u << (y & 31));
+        }
+        this->dirty_any = true;
+    }
     inline void buf_set(uint32_t x, uint32_t y, uint8_t c) {
         if (disp_buf) {
             if ((x < this->disp_w) && (y < this->disp_h))
@@ -37,8 +60,76 @@ public:
         this->drawf = drawf;
         this->disp_w = display_width;
         this->disp_h = display_height;
+        this->dirty_any = false;
+        this->batch_enabled = true;
+        for (int i = 0; i < 4; i++) {
+            this->dirty_mask[i] = 0;
+        }
         memset(this->disp_buf, 0xff, display_width * display_height);
         this->drawf(this->disp_buf, 0, 0, this->disp_w - 1, this->disp_h - 1);
+    }
+
+    /* OP-032: batch disable is the escape hatch that restores per-primitive flush. */
+    void setBatch(bool en) {
+        if ((!en) && this->batch_enabled) {
+            this->flush_dirty();
+        }
+        this->batch_enabled = en;
+    }
+
+    /* OP-032: coalesce dirty rows into at most 4 full-width bands (gap <= 2 rows). */
+    void flush_dirty() {
+        if (!this->dirty_any || !this->disp_buf) {
+            for (int i = 0; i < 4; i++) {
+                this->dirty_mask[i] = 0;
+            }
+            this->dirty_any = false;
+            return;
+        }
+        int seg_start[4];
+        int seg_end[4];
+        int segs = 0;
+        int first = -1, last = -1;
+        int y = 0;
+        while (y < this->disp_h) {
+            if (!(this->dirty_mask[y >> 5] & (1u << (y & 31)))) {
+                y++;
+                continue;
+            }
+            if (first < 0) {
+                first = y;
+            }
+            int s = y, e = y, gap = 0, yy = y + 1;
+            while (yy < this->disp_h) {
+                if (this->dirty_mask[yy >> 5] & (1u << (yy & 31))) {
+                    e = yy;
+                    gap = 0;
+                } else {
+                    if (++gap > 2) {
+                        break;
+                    }
+                }
+                yy++;
+            }
+            if (segs < 4) {
+                seg_start[segs] = s;
+                seg_end[segs] = e;
+            }
+            segs++;
+            last = e;
+            y = e + 1;
+        }
+        if (segs <= 4) {
+            for (int i = 0; i < segs; i++) {
+                this->drawf(&this->disp_buf[seg_start[i] * this->disp_w], 0, (uint32_t)seg_start[i], this->disp_w - 1, (uint32_t)seg_end[i]);
+            }
+        } else if (first >= 0) {
+            this->drawf(&this->disp_buf[first * this->disp_w], 0, (uint32_t)first, this->disp_w - 1, (uint32_t)last);
+        }
+        for (int i = 0; i < 4; i++) {
+            this->dirty_mask[i] = 0;
+        }
+        this->dirty_any = false;
     }
 
     void emergencyBuffer() {
@@ -48,6 +139,7 @@ public:
 
     void releaseBuffer() {
         if (disp_buf) {
+            this->flush_dirty();
             if (!disp_emergency) {
                 vPortFree(disp_buf);
             }
@@ -64,7 +156,7 @@ public:
 
     void draw_point(uint32_t x, uint32_t y, uint8_t c) {
         buf_set(x, y, c);
-        this->drawf(&this->disp_buf[y * this->disp_w], 0, y, this->disp_w - 1, y);
+        this->mark_rows(y, y);
     }
     void draw_line(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint8_t c) {
         if (y0 == y1) {
@@ -96,7 +188,7 @@ public:
             }
         }
     draw_fin:
-        this->drawf(&this->disp_buf[y0 * this->disp_w], 0, y0, this->disp_w - 1, y1);
+        this->mark_rows(y0, y1);
     }
     void draw_box(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, int16_t borderColor, int16_t fillColor) {
         if (fillColor != -1) {
@@ -120,7 +212,7 @@ public:
             }
         }
 
-        this->drawf(&this->disp_buf[y0 * this->disp_w], 0, y0, this->disp_w - 1, y0 + h);
+        this->mark_rows(y0, y0 + h);
     }
 
     void draw_char_ascii(uint32_t x0, uint32_t y0, char ch, uint8_t fontSize, uint8_t fg, int16_t bg) {
@@ -173,7 +265,7 @@ public:
             pCh++;
         }
 
-        this->drawf(&this->disp_buf[y0 * this->disp_w], 0, y0, this->disp_w - 1, y0 + font_h - 1);
+        this->mark_rows(y0, y0 + font_h - 1);
     }
     void draw_char_GBK16(uint32_t x0, uint32_t y0, uint16_t c, uint8_t fg, int16_t bg) {
         extern uint32_t fonts_hzk_start;
@@ -220,7 +312,7 @@ public:
             y++;
         }
         // printf("GBK PRINT:%02x\n", c);
-        this->drawf(&this->disp_buf[y0 * this->disp_w], 0, y0, this->disp_w - 1, y0 + 16);
+        this->mark_rows(y0, y0 + 16);
     }
     int draw_printf(uint32_t x0, uint32_t y0, uint8_t fontSize, uint8_t fg, int16_t bg, const char *format, ...) {
         va_list aptr;

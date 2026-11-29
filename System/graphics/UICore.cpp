@@ -53,6 +53,7 @@ UI_Msgbox *msgbox;
 SimpShell *console;
 
 bool UIForceRefresh = false;
+bool clockFrameDrawn = false;
 
 bool isMsgBoxShow = false;
 
@@ -207,6 +208,7 @@ static char msg2[] = "Enable Mem Swap or use";
 static char msg3[] = "memory Compression.";
 static char msg4[] = "[ON]+[F6] > Reboot";
 void UI_OOM() {
+    uidisp->flush_dirty();
     uidisp->emergencyBuffer();
     uidisp->draw_box(0, 0, 255, 126, 192, 192);
     uidisp->draw_box(8, 8, 247, 118, 0, 0);
@@ -216,6 +218,7 @@ void UI_OOM() {
     __puts(msg2, sizeof(msg2), 2, 12);
     __puts(msg3, sizeof(msg3), 3, 12);
     __puts(msg4, sizeof(msg4), 5, 12);
+    uidisp->flush_dirty();
 }
 
 void pageUpdate() {
@@ -230,8 +233,16 @@ void pageUpdate() {
     }
 
     if (curPage <= 2) {
-        uidisp->draw_box(180, 0, 255, 11, -1, 0);
-        uidisp->draw_printf(180, 0, 16, 255, -1, "%s", timeStr);
+        static char lastTime[9] = {0};
+        if (strcmp(timeStr, lastTime) != 0) {
+            if (!clockFrameDrawn) {
+                uidisp->draw_box(180, 0, 255, 11, -1, 0);
+                clockFrameDrawn = true;
+            }
+            uidisp->draw_printf(180, 0, 16, 255, -1, "%s", timeStr);
+            strncpy(lastTime, timeStr, 8);
+            lastTime[8] = 0;
+        }
     }
 
     if (curPage == 3) {
@@ -300,6 +311,7 @@ void pageUpdate() {
 }
 
 void drawPage(int page) {
+    clockFrameDrawn = false;
 
     uidisp->draw_box(mainw->content_x0,
                      mainw->content_y0,
@@ -351,9 +363,11 @@ void drawPage(int page) {
 void UI_Refrush() {
     mainw->refreshWindow();
     drawPage(curPage);
+    uidisp->flush_dirty();
 }
 
 void UI_Suspend() {
+    uidisp->flush_dirty();
     uidisp->releaseBuffer();
 }
 
@@ -1010,6 +1024,7 @@ static void checkFS() {
 
         uidisp->draw_printf(0, disp_off_y + 16 * 2, 16, 0, -1, UI_FS_init1);
         uidisp->draw_printf(0, disp_off_y + 16 * 3, 16, 0, -1, UI_FS_init2);
+        uidisp->flush_dirty();
 
         while (keys != KEY_F2) {
             vTaskDelay(pdMS_TO_TICKS(20));
@@ -1018,6 +1033,7 @@ static void checkFS() {
 
         uidisp->draw_printf(0, disp_off_y + 16 * 5, 16, 0, -1, "Formatting...");
         uidisp->draw_printf(0, disp_off_y + 16 * 6, 16, 0, -1, UI_FS_init3);
+        uidisp->flush_dirty();
 
         BYTE *work = (BYTE *)pvPortMalloc(FF_MAX_SS);
         fres = f_mkfs(FS_FLASH_PATH, 0, work, FF_MAX_SS);
@@ -1331,6 +1347,7 @@ void UI_keyScanner(void *_) {
                 config_save();
             }
         }
+        uidisp->flush_dirty();
     }
 }
 

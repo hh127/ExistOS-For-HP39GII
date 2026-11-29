@@ -50,31 +50,79 @@ static bool ImmediateRefrush = false;
 extern bool khicasRunning;
 int khicas_1bpp=1; // assumes W is a multiple of 8
 
+/* OP-032: dirty row bitmap for the 1bpp path (127 rows -> 16 B). */
+static uint32_t vs_dirty[4] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+static inline void vGL_mark_row(int y) {
+  if ((y < 0) || (y >= VIR_LCD_PIX_H)) {
+    return;
+  }
+  vs_dirty[y >> 5] |= (1u << (y & 31));
+}
+
+static inline void vGL_mark_all(void) {
+  for (int i = 0; i < 4; i++) {
+    vs_dirty[i] = 0xFFFFFFFFu;
+  }
+}
+
+/* Expand one 1bpp row into a 256-byte 8bpp row. */
+static void vGL_expand_row(int r, char *dst) {
+  char *src = screen_1bpp + (VIR_LCD_PIX_W / 8) * r;
+  char *end = dst + VIR_LCD_PIX_W;
+  for (; dst < end; dst += 8, ++src) {
+    char cur = *src;
+    if (cur) {
+      dst[0]=(cur&1)?0xff:0; dst[1]=(cur&2)?0xff:0;
+      dst[2]=(cur&4)?0xff:0; dst[3]=(cur&8)?0xff:0;
+      dst[4]=(cur&16)?0xff:0; dst[5]=(cur&32)?0xff:0;
+      dst[6]=(cur&64)?0xff:0; dst[7]=(cur&128)?0xff:0;
+    } else {
+      *((unsigned *) dst)=0;
+      *((unsigned *) &dst[4])=0;
+    }
+  }
+}
+
 void vGL_FlushVScreen()
 {
   if (khicas_1bpp){
-    char *src=screen_1bpp;
-    for (int r=0;r<VIR_LCD_PIX_H;++r){
-      char tab[VIR_LCD_PIX_W];
-      char *dest=tab,*end=dest+VIR_LCD_PIX_W;
-      for (;dest<end;dest+=8,++src){
-        char cur=*src;
-        if (cur){
-          dest[0]=(cur&1)?0xff:0; 
-          dest[1]=(cur&2)?0xff:0; 
-          dest[2]=(cur&4)?0xff:0; 
-          dest[3]=(cur&8)?0xff:0; 
-          dest[4]=(cur&16)?0xff:0; 
-          dest[5]=(cur&32)?0xff:0; 
-          dest[6]=(cur&64)?0xff:0; 
-          dest[7]=(cur&128)?0xff:0; 
+    if ((vs_dirty[0] | vs_dirty[1] | vs_dirty[2] | vs_dirty[3]) == 0) {
+      return;
+    }
+    int y = 0;
+    while (y < VIR_LCD_PIX_H) {
+      if (!(vs_dirty[y >> 5] & (1u << (y & 31)))) {
+        y++;
+        continue;
+      }
+      int s = y, e = y, gap = 0, yy = y + 1;
+      while (yy < VIR_LCD_PIX_H) {
+        if (vs_dirty[yy >> 5] & (1u << (yy & 31))) {
+          e = yy;
+          gap = 0;
+        } else {
+          if (++gap > 2) {
+            break;
+          }
         }
-        else {
-          *((unsigned *) dest)=0;
-          *((unsigned *) &dest[4])=0;
+        yy++;
+      }
+      if (((e - s + 1) >= 4) && virtual_screen) {
+        for (int r = s; r <= e; r++) {
+          vGL_expand_row(r, virtual_screen + r * VIR_LCD_PIX_W);
+        }
+        ll_disp_put_area(virtual_screen + s * VIR_LCD_PIX_W, 0, s, VIR_LCD_PIX_W - 1, e);
+      } else {
+        char tab[VIR_LCD_PIX_W];
+        for (int r = s; r <= e; r++) {
+          vGL_expand_row(r, tab);
+          ll_disp_put_area(tab, 0, r, VIR_LCD_PIX_W - 1, r);
         }
       }
-      ll_disp_put_area(tab, 0, r, VIR_LCD_PIX_W - 1, r);      
+      y = e + 1;
+    }
+    for (int i = 0; i < 4; i++) {
+      vs_dirty[i] = 0;
     }
     return;
   }
@@ -113,6 +161,7 @@ void vGL_set_pixel(unsigned x,unsigned y,int c){
       screen_1bpp[pos] |= shift;
     else
       screen_1bpp[pos] &= ~shift;
+    vGL_mark_row((int)y);
   }
   else
     virtual_screen[x + y * VIR_LCD_PIX_W] = c;
@@ -325,6 +374,7 @@ void vGL_reverseArea(unsigned int x0, unsigned int y0, unsigned int x1, unsigned
           int pos=(x+VIR_LCD_PIX_W*y)>>3;
           screen_1bpp[pos] ^= shift; 
         }
+        vGL_mark_row(y);
       }
     }
     else {
@@ -350,7 +400,7 @@ static void vGL_flushTask(void *arg)
             _delay = 0;
         }else{
             _delay++;
-            if(_delay > 5){
+            if((_delay > 5) && ((vs_dirty[0] | vs_dirty[1] | vs_dirty[2] | vs_dirty[3]) != 0)){
                 _delay = 0;
                 vGL_FlushVScreen(); 
             }
@@ -415,6 +465,7 @@ int vGL_Initialize() {
   if (!screen_1bpp) 
     return -1;
   memset(screen_1bpp, COLOR_WHITE, VIR_LCD_PIX_H * VIR_LCD_PIX_W / 8);
+  vGL_mark_all();
 
   if (!virtual_screen)
     virtual_screen = pvPortMalloc(VIR_LCD_PIX_H * VIR_LCD_PIX_W);
