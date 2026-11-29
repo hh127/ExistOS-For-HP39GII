@@ -28,9 +28,6 @@
 #define    FSR_INST_FETCH               5
 #define    FSR_ZRAM_OOM                 6
 #define    FSR_SWAP_NOTENABLE           7
-#define    FSR_ZRAM_OVERFLOW_FAIL       8   /* OP-010: swap 溢出写 FTL 失败 */
-#define    FSR_LZO_FAIL                 9   /* OP-010: LZO 压缩错误 */
-#define    FSR_SWAP_IO_ERR              10  /* OP-010: swap 溢出页读 FTL 失败 */
 #define    FSR_UNKNOWN                  0xF
 
 typedef struct pageFaultInfo_t

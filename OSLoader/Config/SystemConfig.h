@@ -139,24 +139,6 @@
 
 #define FLASH_FTL_DATA_SECTOR   4096    //8MB Start
 
-/* OP-010: ZRAM 写回回退策略（见 audit/03-design-OP-010.md §4.6）。
- * 正常路径不变；仅当压缩块分配失败时按 原页直存 -> swap 溢出 分层回退。
- * 三者均可用 -D 覆盖，用于 TEMP A/B 与紧急关闭。 */
-#ifndef ZRAM_DIRECT_STORE
-#define ZRAM_DIRECT_STORE       (1)          /* 不可压缩页原页直存 RAM */
-#endif
-#ifndef ZRAM_RAW_THRESHOLD
-#define ZRAM_RAW_THRESHOLD      (PAGE_SIZE)  /* LZO 输出 >= 此值即直存（1,023 B 以下压缩才更省） */
-#endif
-#ifndef ZRAM_SWAP_OVERFLOW
-#define ZRAM_SWAP_OVERFLOW      (1)          /* 池满溢出到保留 swap 扇区 */
-#endif
-/* swap 溢出扇区 = guest 物理页号（VRAM 分区 PartStartSector=0），上界须在 FTL 数据区之前 */
-#define ZRAM_SWAP_SECTOR_BASE   (0)
-#if (ZRAM_SWAP_SECTOR_BASE + (VM_RAM_SIZE / PAGE_SIZE)) > FLASH_FTL_DATA_SECTOR
-#error "swap overflow region overlaps FTL data area (see OP-012)"
-#endif
-
 #define MSC_CONF_OSLOADER_EDB   0
 #define MSC_CONF_SYS_DATA       1
 
