@@ -373,8 +373,9 @@ strcpy(str, s);
 
 ### 14.5 未执行项（登记 V 项）
 
-- **C4**（KhiCAS 挂起/恢复压测）、**C5**（还原 `&fin` 悬垂注入）、**C6**（跳过 barrier 注入）：均需先确定 KhiCAS 内触发 `UI_Suspend/UI_Resume` 的键序（EMU-03 目前只验证了 F1–F6 键帽与点击不生效）；未执行，风险目前由 M1/M4 代码审查覆盖。
-- **计数器运行证据**：`Disp Stats` 已取得（Max/Drops/WaitTO 均可读）；`Drops` 与 barrier 超时在正常路径未触发，注入验证随 C5/C6 补。
+- **C4-a（KhiCAS 进入/挂起）已补测并通过**（2026-11-29，`op009c-c4a-05`：`Drops` 全程 0、KhiCAS 画面出现、屏障/panic 0）；原因是 C4 首次执行时发现 **OP-009b 闸门过宽→KhiCAS 全屏 flush 被丢弃**的真实回归（`Drops` 0→33,401），已用 **OP-009c** `8a181fe` 收窄为“只拦异步 op”修复。详见 `audit/03-design-OP-009-C4C6.md` §13。
+- **C4-b**（完整退出/恢复 N 循环）、**C5**（异步回退 + 缓冲中毒注入）、**C6**（跳过 barrier 注入）仍未执行：V1 已部分解除（EMU-03 需 `--key-hold-ms 600` 才能稳定注入 ENTER/SHIFT/ON；KhiCAS 退出键序为 `SHIFT+ON` 触发保护提示后连按 `HOME`，单次 ENTER 仍偶发丢失），风险目前由 M1/M4 代码审查 + C4-a 覆盖。
+- **计数器运行证据**：`Disp Stats` 已取得（Max/Drops/WaitTO 均可读）；C4-a 中 `Drops`=0、`WaitTO` 仅 format 阶段 1 次；barrier 超时与异步注入验证随 C5/C6 补。
 
 ### 14.6 回滚
 

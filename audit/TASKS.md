@@ -7,17 +7,18 @@
 
 ## 当前状态
 
-- **当前分支 / Commit**：`build-125-opt` / `f722f61` + 本批阶段 5 设计 docs commit（**33 commits ahead** of `af62335` = 32 既有 + 本批 1 个 docs commit；`tag build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动；本批 commit sha 见 `git log -- audit/03-design-OP-010.md`）
-- **当前所处阶段**：**阶段 5 —— 5 份阶段 3 设计已交付并待批量批准**（OP-010 / OP-039 / OP-032 / OP-007 / OP-009 C4-C6，见下「阶段 5 设计批」）；**另发现 OP-009b 闸门回归（KhiCAS 全面不显示），P0 需先做 OP-009c 热修**。OP-006/006b、OP-008、OP-009 已完成并合并（OP-009 经 `86da719`+`c0bb0bd` 快进合并，构建/EMU-02/EMU-03 全通过；2026-11-29）。PR 正文 `audit/07-pr-build-125-opt.md` 已按 **29 commits** 刷新；离线物料 `D:\github\HP39GLL\out\pr\`（**29 patches、bundle 345,976 B、evidence×13、`PR.md`**）已重生成
+- **当前分支 / Commit**：`build-125-opt` / **`8a181fe`**（OP-009c 固件）+ 本批 docs commit（**35 commits ahead** of `af62335` = 32 既有 + 阶段 5 设计 docs `d2b32ba` + OP-009c 固件 `8a181fe` + 本记录 docs；`tag build-125` 与 `upstream/build-125` 仍指 `af62335`，零改动；本批 sha 见 `git log -- audit/03-design-OP-009-C4C6.md`）
+- **当前所处阶段**：**阶段 5 实施中 —— OP-009c（P0 回归热修）已完成并合并**（`8a181fe`：clean build 0 error/9 warning、EMU-02 `op009c-final2` PASS、EMU-03 golden `ratio=0.0000`、C4-a `op009c-c4a-05` KhiCAS 显示且 `Drops`=0）；**下一项：OP-039**。阶段 5 其余 4 份设计（OP-010 / OP-039 / OP-032 / OP-007）已获用户批准（方案 A，2026-11-29），按 `009c → 039 → 010 → 032 → 007` 顺序实施；C4-b/C5/C6 随 OP-032 前补（V1 部分解除）。
 - **合并记录（2026-11-28 步骤①）**：`build-125-opt` 由 `4eccca0` 快进至 `77d66a3`（后追加 `ff9408e`/`ef16a92`/`e66ab9a`/`8884ab5`/`03bde63`）；6 个 `opt/op-*` 中 **5 个审计分支**（op-001 / op-002-003 / op-004 / op-005a / op-006）均已是祖先并包含；**`opt/from-build125`（tip `03be4ba`，早期 devkit/perf-boot 实验，含 `devkit/setup-*.ps1` 等 43 文件差异）与本审计无关，未并入**（其 `devkit/` 脚本仅作 EMU-03 只读参考，存于 `out/emu03/ref/`）
 - **OP-008 合并（2026-11-29）**：`opt/op-008-uicore-bounds` 以 `--ff-only` 并入 `build-125-opt`（`5d48736..e43ac52`，4 commits：design `5d48736`、`b82ba80`、`5eb5ecc`、docs `e43ac52`）；合入后 `build-125-opt` 为 22 commits ahead（加本记录 commit 共 23），源码 diff 10 files **+345/−102**（`System/` 由 0 → +150/−32）
 - **最终门禁（2026-11-28，HEAD `03bde63`，删 `build/` 后 clean build）**：**0 error / 9 warning（=基线）**、12 s；`ExistOS.sys` 5,274,932 B（不变）、`rom.bin` 93,760 B、`OSLoader.sb` 93,984 B；EMU-02 `-Tag pr-validate-final` **PASS**（102 行、Booting 2 / SysBooting 1 / STATUS 1 / VMEnable 1、panic·timeout·psense·noSystem·interrupted 全 0、`git_dirty=false`）
 - **PR 范围**：17 commits（源码 8 files **+195/−70**，`System/` 零改动；总 diff 31 files +5376/−71）；离线物料 `out/pr/{patches×17, build-125-opt.bundle, evidence×4, PR.md}`；**建议 `--no-ff` 合并、不要 squash**（逐点可 revert）
 - **OP-008 门禁（2026-11-28，`opt/op-008-uicore-bounds`）**：commit `b82ba80`（`UICore.h` +32/−9，S1–S4）+ `5eb5ecc`（`UICore.cpp` +118/−23，S5–S8）；clean build **0 error / 9 warning（=基线）**，`ExistOS.sys` 5,274,932→**5,275,772 B（+840）**、rom/sb 不变、SRAM 余 40,098 B；**EMU-02 PASS**（`op008-verify` 100 行 / `op008-final` 94 行，panic·timeout·psense 全 0）；**EMU-03 稳定态 golden match 0.0011（136/124785，<0.5%）**=视觉零回归；**文件管理器路径实测跑通**（F2→F5：`1 item(s)…exitos_config.json`，无 panic）；详见 `audit/03-design-OP-008.md` §12
 - **EMU-03（2026-11-28 修订）**：**V3 稳定态 golden 门禁可用**（键盘对照 match ratio 0.0011）；**V1 点击结论回退 —— 本 build 不响应 QMP 点击**（400/800 ms hold 仍停在未格式化提示屏；此前“0 差异”系 golden 早采的假通过）；交互验证改用键盘（F2 格式化、F5 文件管理器均成功）；golden 集 `desktop2`（200/230/260 s，crop `22,190,553,425`），证据 `out/emu03/runs/{emu03-g-old,emu03-k-cmp,emu03-c-cmp,emu03-click2,emu03-filemgr2}`；详见 `audit/06-emu03-graphics-keys.md` §4.3/§4.4
-- **下一步动作**：① **待用户批量批准 5 份阶段 3 设计**（决策汇总见下「阶段 5 设计批 2026-11-29」）；② 批准后实施顺序：**OP-009c（P0 回归热修）→ OP-039 → OP-010 → OP-032 → OP-007**；`OP-009 C4-b/C5/C6` 受 V1（EMU 注入 SHIFT/ON 未达 guest，`FP-IN` 已到前端面板）阻塞，009c 后单独排期；OP-002·OP-003 真机注入仍待真机；③ 对外 PR 策略：**暂不合并上游**——本批修复先留在 `build-125-opt`，待全部开发完成后统一合并/提 PR（用户 2026-11-29 决策）；`out/pr/` 物料保留并随每批新修复重新生成
-- **分支策略（2026-11-29 决策）**：opt/op-* 开发分支完成后一律快进并入 uild-125-opt（当前 8 个 opt/op-* 全部 unmerged=0，已全部合并）；upstream/build-125 仅作基线、保持 f62335 不动；opt/from-build125（早期 devkit/启动提速实验线，28 commits / 43 files +9370−24）**保持排除不合并**（用户确认）
-- **OP-009 门禁实测（2026-11-29）**：clean build 0 error / 9 warning（=基线）21 s；`rom.bin` 94,372 B（+612 vs OP-008）、`sb` 94,608 B（+624）、`sys` 5,275,852 B（+80）；EMU-02 `op009-verify`(398 行)/`op009-wait1s`(222 行)/`op009-final`(178 行) 全 PASS；EMU-03 `op009-c3` 三段 `ratio=0.0000`、`op009-c3-final` t=200 `ratio=0.0000`；`Disp Stats WaitTO` 由 200 ms 的 7 次降为 1000 ms 的 0 次 ⇒ 等待超时取 1000 ms。C4/C5/C6 未执行（登记 V 项）
+- **下一步动作**：① **OP-039 实施**（`opt/op-039-*` → 3 commits → clean build + EMU-02 → 文档 → `--ff-only` 合并）；② 其后 **OP-010 → OP-032 → OP-007**；`OP-009 C4-b`（8 循环）/C5/C6 在 OP-032 前补——V1 已部分解除（EMU-03 需 `--key-hold-ms 600`；KhiCAS 退出 = `SHIFT+ON` 触发保护提示后连按 `HOME`；单次 ENTER 仍偶发丢失）；OP-002·OP-003 真机注入仍待真机；③ 对外 PR 策略：**暂不合并上游**——修复先留在 `build-125-opt`，待全部开发完成后统一合并/提 PR（用户 2026-11-29 决策）；`out/pr/` 物料保留并随每批新修复重新生成
+- **分支策略（2026-11-29 决策）**：opt/op-* 开发分支完成后一律快进并入 uild-125-opt（当前 9 个 opt/op-* 全部 unmerged=0，已全部合并）；upstream/build-125 仅作基线、保持 f62335 不动；opt/from-build125（早期 devkit/启动提速实验线，28 commits / 43 files +9370−24）**保持排除不合并**（用户确认）
+- **OP-009 门禁实测（2026-11-29）**：clean build 0 error / 9 warning（=基线）21 s；`rom.bin` 94,372 B（+612 vs OP-008）、`sb` 94,608 B（+624）、`sys` 5,275,852 B（+80）；EMU-02 `op009-verify`(398 行)/`op009-wait1s`(222 行)/`op009-final`(178 行) 全 PASS；EMU-03 `op009-c3` 三段 `ratio=0.0000`、`op009-c3-final` t=200 `ratio=0.0000`；`Disp Stats WaitTO` 由 200 ms 的 7 次降为 1000 ms 的 0 次 ⇒ 等待超时取 1000 ms
+- **OP-009c 门禁实测（2026-11-29）**：`8a181fe`（`display_up.c` **+8/−2**，闸门收窄为 `disp_suspended && !block`）；clean build **0 error / 9 warning** 13 s，`rom.bin` 94,380 B（+8）、`sb` 94,608 B、`sys` 5,275,852 B 不变；EMU-02 `op009c-final2` **PASS**（99 行，panic·timeout·psense 全 0）；EMU-03 golden `op009c-golden` 三帧 **ratio=0.0000**；C4-a `op009c-c4a-05`：KhiCAS 进入（`KhiCAS STACK ADDR:02031550`）、`Drops` 全程 **0**（修复前 `probe2` 为 33,401）、画面 ratio 0.2337/0.1073 ≠ 桌面、barrier/panic 0；C4-b `op009c-c4b-01` 确认退出键序（SHIFT+ON→退出保护→HOME×N），`op009c-c4b-02` 单次 ENTER 丢失未获退出证据（登记待验证）
 - **阶段 1 进度**：**T1 139/139（100%）、T2 356/356（100%）**；六批模块报告全部完成（`osloader-core.md`/`osloader-drivers.md`/`system-kernel.md`/`system-graphics.md`/`system-fs-apps.md`/`build-and-emu.md`）
 
 ---
@@ -159,7 +160,7 @@
 
 ---
 
-## 阶段 3–6：固件增量优化队列（阶段 3 设计完成，阶段 4 已实施 5 项）
+## 阶段 3–6：固件增量优化队列（阶段 3 设计完成，阶段 4 已实施 9 项 + OP-009c 热修）
 
 ### 阶段 3 设计快照（2026-11-28，仅 `audit/`，源码 diff 为空）
 
@@ -180,13 +181,13 @@
 | `OP-008` | UI 堆/字符串安全批修（复核 **8 条缺陷** S1–S8：标题 NUL 越界+未判空、标题作格式串、`vsprintf`+256 B 栈缓冲（长路径可溢出 ≤1791 B）、GBK 下标下溢/单侧上界、目录项 255 vs `FF_LFN_BUF+1`=256、路径/`getWholePath` 无界、进入目录 `strlen+1`+`strcat` 尾斜杠 **必然越界 1 B**、`getSuffix` 无界 `strncpy`） | `03-design-OP-008.md` | `System/graphics/UICore.h`、`System/graphics/UICore.cpp`（**GBK 编码**） | **已完成 2026-11-28（门禁全过，待验收/合并）** | 2 commits **+150/−32**；clean build 0 error/9 warning；`sys` **+840 B**（5,275,772）、rom/sb 不变、SRAM 余 40,098 B；EMU-02 PASS（100/94 行，错误 0）；EMU-03 稳定态 golden **match 0.0011**；文件管理器路径实测无回归 | `b82ba80` / `5eb5ecc` |
 | `OP-009` | 显示帧缓冲生命周期与异步 flush 解耦（复核 **9 条缺陷** S1–S9：栈悬垂 `&fin`、队列 `portMAX_DELAY` 永久阻塞、`UI_Suspend` 释放缓冲时队列 ≤4 个 flush 持裸指针（UAF）、guest VRAM 指针跨 SWI 异步读（撕裂/换页）、挂起期无闸门、`DisplayReadArea` 同类、`DisplayPutStr` `malloc(strlen)` 少 1 B、无计数、`emergencyBuffer` 静态地址被 `vPortFree`） | `03-design-OP-009.md` | `OSLoader/drivers/display/display_up.c`、`OSLoader/HAL/display_up.h`、`OSLoader/LowLevelAPI/llapi.c`、`OSLoader/start.c`；`System/graphics/SystemUI.c`(GBK)、`UICore.h`、`System/utils/sys_llapi.*`、`llapi_code.h` | **已完成并合并（`86da719`+`c0bb0bd`）** | 消除 4 类 UAF/UB（栈悬垂、suspend UAF、跨 SWI 撕裂、队列永久阻塞）+ 2 处越界写；`sys` +80 B、RAM 约 +16 B；EMU-02 三跑 PASS、EMU-03 稳定态 golden `ratio=0.0000` | `86da719`、`c0bb0bd` |
 | `OP-006` | 缺页标志出口统一收口清零（复核确认 **8 个**出入口，S1–S8，非仅 4 类） | `03-design-OP-006.md` | `vmMgr.c`、`vectors.c`、`llapi.c`、`start.c` | **已完成 2026-11-28（待验收）** | clean build 0 error/9 warning（零新增）、+53/−19；rom.bin 93,336→**93,580 B**、sb 93,808 B、sys 5,274,932 不变、text 91,440 / bss 390,644 / dec 484,188（SRAM 余 **40,100 B**）；**EMU-02 A/B PASS**（新 95 行 vs 基线 `3201337` 93 行，标记全一致、panic/timeout/psense=0）；**TEMP 机制注入**：强制标志残留 → guest 失去虚拟中断（205 行、`PageFault Entries:554`），还原后签名恢复（86 行/Info=0） | `84c93da` |
-| `OP-009c` | **P0 回归热修**：`disp_suspended` 闸门把**同步** flush 也丢弃 → KhiCAS 进入后每行 flush 全丢（EMU 实测 295 s `Drops`=33,401、画面停在桌面） | `03-design-OP-009-C4C6.md` §3.2 | `display_up.c`（`:114-117`、`:121-125`） | **设计已出，待批准** | 消除自研回归；KhiCAS 恢复显示；C4-a 作门禁（Drops 增量=0、画面≠桌面、panic 0） | — |
+| `OP-009c` | **P0 回归热修**：`disp_suspended` 闸门把**同步** flush 也丢弃 → KhiCAS 进入后每行 flush 全丢（EMU 实测 295 s `Drops`=33,401、画面停在桌面） | `03-design-OP-009-C4C6.md` §3.2 + §13 | `display_up.c`（`DisplayReadArea`/`DisplayFlushArea` 闸门） | **已完成并合并 2026-11-29** | **+8/−2**；clean build 0 error/9 warning、`rom.bin` 94,380 B（+8）、`sb` 94,608 B、`sys` 不变；EMU-02 `op009c-final2` PASS（99 行、错误 0）；EMU-03 golden 三帧 `ratio=0.0000`；**C4-a `op009c-c4a-05` PASS**：KhiCAS 显示、`Drops` 全程 **0**（修复前 33,401）、barrier/panic 0 | `8a181fe` |
 | `OP-010` | ZRAM OOM 回退与不可压缩直存（M1 写回事务化 / M2 原页直存 / M3 池满 swap 溢出 / M4 错误码+计数 / M5 配置 / M6 压缩率修正） | `03-design-OP-010.md`（423 行） | `vmMgr.c`、`SystemConfig.h`、`start.c` | **设计完成，待批准** | 不可压缩 77→88 页不 panic、再溢出 swap；RAM +28 B、ROM +0.7~1.1 KB [估] | — |
 | `OP-039` | 可观测性收尾（M1 loader 任务栈水位 / M2 `.sys_stack` entry-SP / M3 TickGen+Skip / M4 HeapMin+ZRAM 计数 / M5 统一输出 / M6 开关） | `03-design-OP-039.md`（334 行） | 两套 `FreeRTOSConfig.h`、`start.c`、`llapi.c`、`vmMgr.c`、`memMang.c`、`main.c` | **设计完成，待批准** | 栈/内存/时基/显示量化门禁；+620 B text、+36 B bss [估]；`OP039_ENABLE=0` 新增体积归零 | — |
 | `OP-032` | 显示性能：脏矩形聚合+全宽行带批量+状态栏整行+忙等可观测+KhiCAS 脏行 | `03-design-OP-032.md`（449 行） | `UICore.h/.cpp`（GBK）、`stmp_lcdif.c`、`board_up.c`、`display_up.c/.h`、`llapi.c`、`start.c`、`kcasporing_gl.c` | **设计完成，待批准** | 整屏 SWI 660→1–3、字节 1.06 MB→24.8 KB、空闲流量 ↓89.6%；10 文件 +194/−53、RAM +56 B [估] | — |
 | `OP-007` | binBuf 与 VM 页缓存解耦 + offset/短读写加固（LBA 上界已由 OP-001 关闭） | `03-design-OP-007.md`（308 行） | `msc_disk.c`、`start.c`、`SystemConfig.h` | **设计完成，待批准** | 私有 32 KB 缓冲（VROM 160→128），净 −1,024 B RAM；VROM 缺页可能上升（待 A/B） | — |
 
-### 阶段 5 设计批（2026-11-29，5 份 + OP-009c，仅 `audit/`，源码 diff 为空）
+### 阶段 5 设计批（2026-11-29，5 份 + OP-009c；设计仅 `audit/`，OP-009c 已落地 `8a181fe`）
 
 **待批准决策（均为各设计文档推荐项）**
 - `OP-009c`：**A 闸门只拦异步 op**（`disp_suspended && !block`），保留 drain barrier；备选 B「drain 成功即清闸门」。证据 `display_up.c:114-125`、`llapi.c:489`；实测 `op009-c4-probe2`。
@@ -196,7 +197,7 @@
 - `OP-007`：D1 私有静态区 + M5 加固、D2 VROM 160→128（净 −1,024 B，须 A/B 缺页）、D3 不引 mutex、D4 编译期断言锁定 LBA 常量、D6 越界统一 `return -1`。
 
 **设计阶段对既有结论的修正（后续汇总须沿用）**
-1. **OP-009b 回归（P0）**：`disp_suspended` 在 KhiCAS 整个生命周期置位，而 KhiCAS 与 UI 共用 `LL_SWI_DISPLAY_FLUSH`→`DisplayFlushArea(...,true)` 同步路径（`llapi.c:489`），闸门把 KhiCAS 每行 flush 全丢（EMU `probe2`：295 s `Drops`=33,401、画面停在桌面）。OP-009 验收未覆盖 KhiCAS，故漏检。
+1. **OP-009b 回归（P0，已修复）**：`disp_suspended` 在 KhiCAS 整个生命周期置位，而 KhiCAS 与 UI 共用 `LL_SWI_DISPLAY_FLUSH`→`DisplayFlushArea(...,true)` 同步路径（`llapi.c:489`），闸门把 KhiCAS 每行 flush 全丢（EMU `probe2`：295 s `Drops`=33,401、画面停在桌面）。OP-009 验收未覆盖 KhiCAS，故漏检；**修复 = `8a181fe`（OP-009c，闸门只拦异步 op），C4-a `op009c-c4a-05` 已 PASS（`Drops`=0、KhiCAS 显示）**。
 2. **OP-007**：`msc_disk.c:323-326,420-425` 的 LBA 越界/NULL 判空**已由 OP-001 `fca3aa2` 修复**；剩余真实缺口 = `offset` 参数未计入上界、短读短写、无编译期断言。OP-036 的 32,512 B 在 guest 堆，对 OSLoader **0 B 可回收**。
 3. **OP-032**：真正初始化忙等在 `stmp_lcdif.c:558-578`（约 820 ms）与 `board_up.c:17-53`（非 `display_up.c`）；整屏 SWI 复算 ≈660；空闲流量按全宽行带只能 ↓89.6%（95% 需窄矩形打包，已否决）。
 4. **OP-010**：不可压缩容量精确为 77 页（LZO 最坏）/88 页（直存）；3:1 下 276 页从未真正可用（缺口 6,168 B，需 ≥3.19:1）。
@@ -223,6 +224,7 @@
 - **OP-005a**：队满注入的可复现脚本仍未完成；**计数器运行时读数已取得**（EMU-01 全链路 120 s，`SWI Queue MaxDepth:0` / `SWI Queue Drops:0`，各 2 次采样）；队满失败分支运行时行为仍未实测。
 - **OP-006**：V1 `reload_DFLPT_seg()==2`（E1）的真实触发频率与真机 DFLPT 段命中场景（TEMP 注入只模拟"标志残留"机制，非 E1 精确路径）；V2 队满概率/长时间 fault storm；V3 多任务并发下 `bool` 语义；V5 `VM_Unconscious` 是否返回；**计数器采样已解决（OP-006b，`ff9408e`）**：`vBatteryMon`（`start.c:915-935`，每 3 s）追加 `PF Stats: E/P/D` 与 `Queue Stats: SWI MaxDepth/Drops/IO_Timeouts`，EMU-02 120 s 采到 24 次（E 0→573 与 Info 块一致）；`vTask1` 的 `printTaskList` 仍可能被饿死（`start.c:133-145`），故不再依赖它。
 - **OP-008**：V4 `filesCount` 上限与 +1 B/项内存增量；V5 `fonts_hzk` 实际长度；V6 GBK 整体往返一致性；V7 `getSuffix` `uint16_t` 下标（不可达）；V8 EMU-03 稳定态 136 px 差异来源；真机文件管理器长名/深层路径边界用例。
+- **OP-009c**：**C4-b 8 循环未跑**（单循环只验证了进入；退出键序 = `SHIFT+ON` 触发保护提示后连按 `HOME`，`op009c-c4b-02` 因单次 ENTER 丢失未取得退出/恢复证据），C5（异步回退+缓冲中毒注入）与 C6（跳过 barrier 注入）未做；ENTER 注入成功率需多次注入或更长按住（600 ms 已比 180 ms 稳，但仍非 100%）。
 - **通用**：**EMU-01 全链路已完成（2026-11-28）**（方法/证据：`audit/04-emu01-fullchain.md`；脚本与日志在仓库外 `out/phase4/emu01/`）：fixture / 上游 `af62335` / 本次 `4d75862` 三组均 boot 到 guest `SYSTEM STATUS`，`Virtual Memory Enable.`=1，panic/timeout/psense 全 0；5 个 OP 的运行时回归随之从 loader 引导段提升到 guest 全链路（USB/psense 注入/panic 面板/队满注入仍属真机或 EMU 专项）。
 - **验证链**：**EMU-02 统一入口已完成（2026-11-28）**（脚本 `out/emu02/emu02.ps1`，产物 `out/emu02/runs/<tag>/result.json`）：一条命令完成「构建 → 注入 → 限时运行 → 标记断言 → PASS/FAIL」；说明见 `audit/05-emu02-harness.md`。build 模式假失败已修复（2026-11-28，`Invoke-NativeToLog` 直读 stdout/stderr + 三重成败判定）；自测 `op006-buildfix`/`op006b-counters` 均 build.ok=true；详见该文件 §7-7。
 

@@ -325,3 +325,46 @@ volatile uint32_t g_temp_c5_double_free = 0;                 /* TEMP C5-ii */
 ## 12. 一句话结论
 
 **OP-009 的 C4 现在就能“失败得有意义”：`ENTER` 进 KhiCAS 即可稳定复现 `Drops` 洪水与黑屏（M4 闸门过宽），而退出键序 `SHIFT+ON` 源码确证、EMU-03 注入未闭环（V1）——先收窄闸门（009c）再补 C4-b 压测，C5/C6 用“异步回退+缓冲中毒/双重释放”和“跳过 barrier”两组 TEMP 注入即可完成注入→失败→还原→通过的闭环。**
+
+---
+
+## 13. OP-009c 实施记录（阶段 4，2026-11-29）
+
+### 13.1 提交与分支
+
+- 分支 `opt/op-009c-display-gate`（父 `d2b32ba`）；固件 commit **`8a181fe`** `disp: gate only asynchronous display ops while suspended (OP-009c)`：1 file **+8/−2**（`OSLoader/drivers/display/display_up.c`）；`git diff --cached --numstat` = `8	2`，无整文件级 diff，其余文件零改动。
+- 改动：`DisplayReadArea`（`display_up.c:113-125`）与 `DisplayFlushArea`（`:127-139`）的闸门由 `if (disp_suspended)` 收窄为 `if (disp_suspended && !block)`（各加 3 行说明）。异步（`block=false`）仍被拦截并计 `g_disp_drop_cnt`；同步（`block=true`）放行，缓冲区生命周期由 `disp_wait_done()`（等 display task 消费完才返回）保证。
+
+### 13.2 门禁结果（全部通过）
+
+| 门禁 | tag / 命令 | 结果 |
+| :--- | :--- | :--- |
+| C1 clean build | 删 `build/` 后 `out\emu02\emu02.ps1 -Tag op009c-final2 -Seconds 100` | **0 error / 9 warning（=基线）**，configure+build 13 s；`rom.bin` **94,380 B**（OP-009 后 94,372，**+8 B**）、`OSLoader.sb` 94,608 B（不变）、`ExistOS.sys` 5,275,852 B（不变）；`sys.elf` text 5,266,400 / data 4,948 / bss 28,960（与 OP-009 完全一致，guest 未改）、`rom.elf` 92,241 / 2,104 / 389,844 / dec 484,189（text +8、bss −8，dec 不变） |
+| C2 EMU-02 | `op009c-final2` | **PASS**：99 行；Booting 2 / SysBooting 1 / STATUS 1 / VMEnable 1；panic·timeout·psense·noSystem·interrupted 全 0 |
+| C3 EMU-03 golden | `op009c-golden`（275 s，`200,230,260,f2@85`，`--golden-set desktop2 --diff-crop "22,190,553,425"`） | **PASS**；三帧 **ratio=0.0000**（每帧 changed=0/124,785），比标准命令多覆盖 230/260 两帧 |
+| C4-a 回归 | `op009c-c4a-05`（265 s，`--key-hold-ms 600`，`150,f2@142,200,215,enter@225,235,enter@245,255`） | **PASS**（修复前为 FAIL，见 13.3） |
+
+### 13.3 C4-a：修复前 FAIL → 修复后 PASS（本项核心证据）
+
+- **修复前**（`op009-c4-probe2`，HEAD `f722f61` 含 OP-009b）：`Disp Stats Drops` 0→**33,401**（295 s），KhiCAS 画面始终不出现。
+- **修复后**（`op009c-c4a-05`）：
+  - 进入：串口 `KhiCAS STACK ADDR:02031550`（`System/utils/test.cpp:325`）、任务表 `KhiCAS R 2 23813 5`、Running Count 446→993；
+  - `Drops` **全程恒为 0**（含约 40 s KhiCAS 持续刷新）；`WaitTO:1` 仅出现在 format 阶段（与 probe2 基线一致）；`Display suspend barrier timeout.`=0；panic/psense=0；
+  - 画面（crop `22,190,553,425`）：t=215（ENTER 前）vs `desktop2/shot-200` **ratio=0.0000**（changed=4）＝桌面；t=235 **ratio=0.2337**、t=255 **ratio=0.1073**＝KhiCAS/Xcas Shell 已绘制（`shot-255.png` 可见 “Xcas interpreter, Python compati…” 与 shell 提示符）。
+
+### 13.4 V1 部分解除与 C4-b 退出路径
+
+- **V1 根因更新**：此前 ENTER/SHIFT/ON 注入“未达 guest”，实为**按住时长不足**：`out/emu03/emu03.py` 原固定 180 ms，本次改为可传参 `--key-hold-ms`；600 ms 下 ENTER 稳定进入 KhiCAS。
+- **C4-b 1 循环**（`op009c-c4b-01`，`enter@225,shift@250,esc@251`）：KhiCAS 进入成功、`Drops` 全程 0、barrier/panic 0；SHIFT+ON 触发 KhiCAS 自身退出保护提示 “Taper HOME plusieurs fois pour quitter KhiCAS”，**完整退出需连按 HOME**（`home`=Q_KEY_CODE_HOME→HP “Home”(2,0)）。
+- **C4-b 完整退出/恢复实测**（`op009c-c4b-02`，head `8a181fe`，`dirty=false`，`enter@225,shift@250,esc@251,home@256/258/260/262`，600 ms 按住）：**本轮 ENTER 丢失**——串口无 `KhiCAS STACK ADDR`，t=235/270/280 三帧 vs `desktop2/shot-200` ratio 均 **0.0000**，全程停留桌面；`Drops` 0、barrier 0、panic 0。⇒ 退出/恢复路径**未验证**（既非通过也非失败）。
+- 待办：C4-b 8 循环需先把进入成功率做稳（多次 ENTER，≥3 次、间隔 ≥10 s、600 ms 按住——`c4a-05` 两次 ENTER 成功、`c4b-02` 单次 ENTER 丢失），再按 `SHIFT+ON` → `HOME×4` 退出；该项与 C5/C6 一起转入下一批。
+
+### 13.5 过程记录（不改变判据）
+
+`op009c-c4a-01..04` 为按键注入失败尝试：180 ms 按住下 F2/ENTER 随机丢失；c4a-01/02 连 format 都未触发，画面停在 “The flash is not initialized. Press [F2] to format.”（`shot-200` 与 desktop golden ratio 0.2138），c4a-03/04 分别在 format 后桌面等待 ENTER。结论：**长按键注入才稳定**，EMU-03 golden 与功能压测应在同一 `--key-hold-ms` 下成对执行。
+
+### 13.6 剩余、回滚与清理
+
+- 未执行：**C4-b 8 循环压测**（本批仅 1–2 循环）、C5（异步回退+缓冲中毒注入）、C6（跳过 barrier 注入）——建议在 OP-032 前补齐。
+- 回滚：`git revert 8a181fe`，随后重跑 clean build + `op009c-final2` + `op009c-golden` 三条门禁。
+- 清理核对：`TEMP OP009C|temp_op009c` 全仓 **0 命中**（TEMP A 内联探针因 loader 状态任务在 guest 接管后停止打印而未取得串口输出，已整体撤销，未入库）；源码改动仅 `display_up.c` 一个文件。
