@@ -1,18 +1,18 @@
-# PR：`build-125-opt` — 审计驱动的 7 项单点修复 + 3 条验证链
+# PR：`build-125-opt` — 审计驱动的 8 项单点修复 + 3 条验证链
 
-> 状态：**评审就绪（可合并）** ｜ 生成时间：2026-11-29 01:25（Asia/Shanghai；v2，含 OP-008）
-> 基线：`af62335`（`upstream/build-125` = tag `build-125`） ｜ 头：`f74483e`（分支 `build-125-opt`）
+> 状态：**评审就绪（可合并）** ｜ 生成时间：2026-11-29 12:20（Asia/Shanghai；v3，含 OP-009）
+> 基线：`af62335`（`upstream/build-125` = tag `build-125`） ｜ 头：`9e6d14c`（分支 `build-125-opt`，29 commits）
 > 审计基线文档：`audit/00-baseline.md`、`audit/02-summary.md`、`audit/TASKS.md`
 
 ---
 
 ## 0. 一句话摘要
 
-把阶段 0–2 审计（44 条 OP、275 项风险）中优先级最高的 6 个缺陷族（**OP-001/002/003/004/005a/006**）与阶段 5 首个 UI 缺陷族（**OP-008**）做成**逐点独立、可单独回滚**的 commit，并配套 **EMU-01/02/03** 三条可复现验证链（全链路启动、统一回归门禁、图形/按键注入）与完整审计文档。
+把阶段 0–2 审计（44 条 OP、275 项风险）中优先级最高的 7 个缺陷族（**OP-001/002/003/004/005a/006/008**）与阶段 5 的显示帧缓冲生命周期缺陷族（**OP-009**）做成**逐点独立、可单独回滚**的 commit，并配套 **EMU-01/02/03** 三条可复现验证链（全链路启动、统一回归门禁、图形/按键注入）与完整审计文档。
 
-- **23 个 commit**：10 个固件/观测 commit + 12 个验证链/文档 commit + 1 个 PR 文档 commit。
-- **源码净改动**：10 files **+345 / −102**（`OSLoader/` 8 files +195/−70；`System/graphics/UICore.{h,cpp}` +150/−32）。
-- **二进制影响**：`ExistOS.sys` 5,274,932 → **5,275,772 B（+840）**；`rom.bin` 93,012 → 93,760（+748 B）、`OSLoader.sb` 93,248 → 93,984（+736 B）；SRAM 余量 40,098 B。
+- **30 个提交**：12 个固件/观测 commit、17 个验证链/文档 commit、本 PR 文档 commit（其后的纯文档修订不改变计数）。
+- **源码净改动**：16 files **+549 / −161**（`OSLoader/` 14 files +499/−129；`System/` 5 files +156/−32）。
+- **二进制影响**：`ExistOS.sys` 5,274,932 → **5,275,852 B（+920）**；`rom.bin` 93,012 → **94,372**（+1,360 B）、`OSLoader.sb` 93,248 → **94,608**（+1,360 B）。
 - **门禁**：clean build **0 error / 9 warning（与基线同 9 条，零新增）**；EMU-02/03 全链路 **PASS**（详见 §4）。
 
 ---
@@ -22,13 +22,13 @@
 | 项目 | 值 |
 | :--- | :--- |
 | 基线 commit | `af62335`（`upstream/build-125`，tag `build-125`） |
-| 本 PR 头 | `f74483e`（含本 PR 文档 commit 前的实现头 `e43ac52`） |
-| 提交数 | 23（22 个功能/验证链/文档 commit + 本 PR 文档 commit） |
-| 改动文件 | 34：源码 10、审计文档 22、`AGENTS.md` 1、`.gitignore` 1 |
-| 源码改动 | `OSLoader/Config/SystemConfig.h`、`HAL/mtd_up.c`、`LowLevelAPI/llapi.c`、`VmMgr/vmMgr.c`、`drivers/stmp_gpmi.c`、`msc_disk.c`、`start.c`、`vectors.c`；`System/graphics/UICore.h`、`UICore.cpp` |
+| 本 PR 头 | `9e6d14c`（实现头 `c0bb0bd`；其后仅 `audit/` 文档提交，含本 PR 文档 commit） |
+| 提交数 | 30（29 个实现/验证链/文档 commit + 本 PR 文档 commit；纯文档修订不改变计数） |
+| 改动文件 | 41：源码 16、审计文档 23、`AGENTS.md` 1、`.gitignore` 1 |
+| 源码改动 | `OSLoader/`：`Config/SystemConfig.h`、`HAL/display_up.h`、`HAL/mtd_up.c`、`LowLevelAPI/llapi.c`、`VmMgr/vmMgr.c`、`drivers/display/display_up.c`、`drivers/stmp_gpmi.c`、`msc_disk.c`、`start.c`、`vectors.c`；`System/`：`graphics/UICore.h`、`graphics/UICore.cpp`、`graphics/SystemUI.c`、`utils/sys_llapi.c`、`utils/sys_llapi.h`；仓库根 `llapi_code.h` |
 | 工具链 | arm-none-eabi-gcc 10.3（锁定）、CMake + Unix Makefiles、`-j8` |
-| 编码/换行 | 10 个源码文件全部 `i/lf w/crlf`（仓库 blob LF、工作区 CRLF，与上游一致，无整文件行级 diff；`UICore.cpp` 为 GBK，采用字节级替换，未整体重编码） |
-| 分支策略 | 每个 OP 一个 `opt/op-*` 分支 → 1–2 个 commit → 快进汇总到 `build-125-opt`；`out/pr/` 内含 23 个 `.patch` 与 `build-125-opt.bundle` |
+| 编码/换行 | 16 个源码文件全部 `i/lf w/crlf`（仓库 blob LF、工作区 CRLF，与上游一致，无整文件行级 diff；`UICore.cpp` 为 GBK，采用字节级替换，未整体重编码） |
+| 分支策略 | 每个 OP 一个 `opt/op-*` 分支 → 1–2 个 commit → 快进汇总到 `build-125-opt`；`out/pr/` 内含按 commit 生成的 `.patch` 与 `build-125-opt.bundle` |
 
 ---
 
@@ -58,9 +58,15 @@
 | 20 | `b82ba80` | 固件 | ui: bound title and GBK drawing buffers in UICore (**OP-008a**) |
 | 21 | `5eb5ecc` | 固件 | ui: bound file-manager names/paths and check allocations (**OP-008b**) |
 | 22 | `e43ac52` | 文档 | docs: OP-008 实施记录、EMU-03 点击/golden 更正、看板更新 |
-| 23 | `f74483e` | 文档 | docs: record OP-008 merge into build-125-opt（原 #23 即本 PR 文档 commit） |
+| 23 | `f74483e` | 文档 | docs: record OP-008 merge into build-125-opt |
+| 24 | `6bb44bf` | 文档 | docs: refresh PR package for 23 commits (adds OP-008) |
+| 25 | `2de6c4f` | 设计 | docs: OP-009 stage-3 design（9 缺陷、M1–M7、D1–D6）与看板更新 |
+| 26 | `86da719` | 固件 | disp: remove dangling stack waiter and bound display waits (**OP-009a**) |
+| 27 | `c0bb0bd` | 固件 | ui: gate display buffer release behind a suspend barrier (**OP-009b**) |
+| 28 | `1b85217` | 文档 | docs: OP-009 implementation record, EMU-03 golden seeding fix, task board update |
+| 29 | `9e6d14c` | 文档 | docs: correct OP-009 build artifact sizes |
 
-> 合并建议：源码 commit 为 #1–5、#10、#12、#15、#20、#21（10 个），其余为工具/文档；若上游只想要最小修复集，可只 cherry-pick 这 10 个。**不要 squash**，保留逐点 revert 粒度。
+> 合并建议：源码 commit 为 #1–5、#10、#12、#15、#20、#21、#26、#27（12 个），其余为工具/文档；若上游只想要最小修复集，可只 cherry-pick 这 12 个。**不要 squash**，保留逐点 revert 粒度。
 
 ---
 
@@ -111,6 +117,13 @@
 - **验收**：clean build **0 error / 9 warning（=基线）**，`ExistOS.sys` **+840 B**（5,275,772）；EMU-02 PASS（`op008-verify` 100 行 / `op008-final` 94 行，错误标记全 0）；**EMU-03 稳定态 golden match ratio 0.0011（136/124785，<0.5%）**=视觉零回归；**文件管理器路径实测跑通**（F2 格式化 → F5：`1 item(s) [./] (1/1)`、`exitos_config.json`，串口 152 行、无 panic）→ 验证了 M5/M6 的目录分配/有界拷贝/路径拼接/格式化截断路径。
 - **回滚**：`git revert 5eb5ecc && git revert b82ba80`（先新后旧）。
 
+### 3.8 OP-009 — 显示帧缓冲生命周期与异步 flush 解耦（9 条缺陷）
+- **缺陷**：① `DisplayFlushArea/DisplayReadArea/DisplayBoxBlock/DisplayFillBoxBlock` 把**栈上** `bool fin` 的地址塞进队列项，函数返回后驱动侧仍会写该地址 → 栈悬垂（S1/S6）；② 全部 `xQueueSend` 用 `portMAX_DELAY`，display 队列满时调用方永久阻塞（S2）；③ `UI_Suspend` 释放 `disp_buf` 时队列中最多 4 个未处理 flush 仍持该缓冲裸指针 → UAF（S3）；④ guest flush 以 `block=false` 异步读 guest VRAM，SWI 返回后 guest 可继续改写/换页 → 撕裂（S4）；⑤ 挂起期无闸门，新 flush 可继续入队（S5）；⑥ `DisplayPutStr` `pvPortMalloc(strlen(s))` 少 1 B（S7）；⑦ 无任何丢帧/等待计数，问题不可观测（S8）；⑧ `emergencyBuffer()` 返回静态地址却会被 `releaseBuffer()` `vPortFree`（S9）。
+- **修法**：M1 通知化（新增 `disp_notify/disp_prepare_wait/disp_wait_done/disp_send` 四个 helper，队列项 `pars[5]` 存 waiter 句柄，四个显示 API 改 `bool` 返回）；M2 `LL_SWI_DISPLAY_FLUSH` 改同步（`block=true`）；M3 发送超时 100 ms + `g_disp_drop_cnt/g_disp_wait_to_cnt/g_disp_max_pending` 计数；M4 `DisplayBeginSuspend(timeout_ms)`/`DisplayEndSuspend()` drain barrier（guest 侧 500 ms；`SystemUI.c` 在 `vTaskSuspend(pUITask)` 与 `UI_Resume()` 两侧调用，新增 SWI `LL_SWI_BASE+104/105` 即 `0xEE68/0xEE69`）；M5 `DisplayPutStr` `strlen+1` + 判空；M6 `UICore` 增加 `disp_emergency` 所有权标志；M7 `Disp Stats: Max/Drops/WaitTO` 经每 3 s 必跑的 `vBatteryMon` 周期块输出。
+- **验收**：clean build **0 error / 9 warning（=基线）**，21 s；`ExistOS.sys` **+80 B**（5,275,852）、`rom.bin` +612（94,372）、`sb` +624（94,608）；EMU-02 `op009-verify`(398 行)/`op009-wait1s`(222)/`op009-final`(178) 全 PASS；EMU-03 `op009-c3` 三段 `ratio=0.0000`、`op009-c3-final` t=200 `ratio=0.0000`（changed 4/124785）= **视觉零回归**；`Disp Stats WaitTO` 由 200 ms 的 7 次降为 1000 ms 的 0 次 ⇒ 等待超时取 **1000 ms**。
+- **行为变化**：guest flush 由异步变同步（SWI 返回即完成，单次延迟增加至多一帧读取时间）；新增两条 SWI（旧 guest 不受影响）；`DisplayPutStr`/`DisplayReadArea` 为内部 API 签名变化。
+- **回滚**：代码 `git revert c0bb0bd 86da719`（先 guest 后驱动，最后 `git revert 1b85217 9e6d14c` 回滚文档）。
+
 ---
 
 ## 4. 验证矩阵
@@ -120,12 +133,16 @@
 | 编译门禁 | 删 `build/` 后 clean build | **0 error / 9 warning**（=基线 9，零新增） | `out/emu02/runs/op008-final/build.log` |
 | 全链路启动 | EMU-01：本 PR `rom.bin` + 本 PR `ExistOS.sys` 注入 NAND 页 1984，120 s | A/B/C 三组均到 guest 状态；PR 组串口 318 行、`STATUS`×6、panic/timeout/psense 全 0 | `audit/04-emu01-fullchain.md`、`out/phase4/emu01/` |
 | 统一回归门禁 | EMU-02 `-Tag op008-final`（120 s，clean 构建） | **PASS**：Booting 2 / SystemBooting 1 / STATUS 1 / VMEnable 1；panic·timeout·psense·noSystem·interrupted = 0；串口 94 行 | `out/emu02/runs/op008-final/result.json` |
+| OP-009 回归 | EMU-02 `-Tag op009-final`（60 s，clean 构建） | **PASS**：178 行、Booting 2 / SysBooting 1 / STATUS 1 / VMEnable 1；错误标记全 0 | `out/emu02/runs/op009-final/result.json` |
+| OP-009 视觉 | EMU-03 `-Tag op009-c3-final`（235 s，`desktop2` 稳定态 golden） | **PASS**：t=200 `ratio=0.0000`；t=225 `missing`（无 golden，跳过）；686 行、STATUS 11、panic 0 | `out/emu03/runs/op009-c3-final/` |
 | 观测通道 | EMU-02 `-Tag op006b-counters`（120 s） | 369 行；`PF Stats` 24 采样（`E:0→573`）、`Queue Stats` 24 采样 | `out/emu02/runs/op006b-counters/` |
 | 图形/视觉门禁 | EMU-03 稳定态 golden（`desktop2`，200/230/260 s，crop `22,190,553,425`） | 键盘对照 **match 0.0011**；mismatch → verdict FAIL；F2 格式化 → KhiCAS 桌面 | `audit/06-emu03-graphics-keys.md`、`out/emu03/runs/emu03-k-cmp` |
 | 交互/文件管理 | EMU-03 键盘注入（F2/F5） | F5 打开文件管理器：`1 item(s) [./] (1/1)`、`exitos_config.json`，无 panic | `out/emu03/runs/emu03-filemgr2/` |
 | 机制注入 A/B | OP-002 超时注入；OP-006 标志残留注入 | 均复现目标机制，还原后签名/产物恢复（`TEMP`=0） | `audit/03-design-OP-002.md` §11、`03-design-OP-006.md` §11.5 |
 
-**镜像指纹**：`ExistOS.sys` SHA256 `96D135F2…`（OP-008 clean 产物，每次构建的 build stamp 不同，尺寸恒 5,275,772 B）；注入偏移 4,063,232（页 1984），回读魔数 `EF E0 5A EF DE AF CD FE`。
+**镜像指纹**：`ExistOS.sys` SHA256 `6D024FE4…`（OP-009 clean 产物；每次构建的 build stamp 不同，尺寸恒 5,275,852 B）；注入偏移 4,063,232（页 1984），回读魔数 `EF E0 5A EF DE AF CD FE`。
+
+> 注：本 PR 头的**实现树**与 `c0bb0bd` 完全一致（`git diff c0bb0bd..9e6d14c -- OSLoader System llapi_code.h` 为空，差异仅为 `audit/` 文档），因此 §4 的 EMU 证据直接引用该实现头的运行结果（`git_dirty=false`）。
 
 > 说明：EMU-03 早期“鼠标点击 ≡ 键盘”结论已**更正**——本 build 不响应 QMP 点击（400/800 ms hold 均无效），交互验证一律用键盘；详见 `audit/06-emu03-graphics-keys.md` §4.3。
 
@@ -140,7 +157,8 @@
 5. **虚拟内存**：E4/E6/E7 由"静默继续"改为 panic（可回退为仅计数）；`g_vm_in_pagefault` 变 `volatile`；新增 `PF Stats` 行。
 6. **panic 文案**：`VM_Unconscious` 组串方式变化（输出格式不变），x 坐标钳位到 ≥0。
 7. **UI（OP-008）**：标题/目录名/路径改为有界处理，标签/路径在超长时截断而非越界写；格式串注入面关闭。正常使用外观不变（EMU-03 golden 0.11% 差异，<0.5% 阈值）。
-8. **镜像体积**：`rom.bin` +748 B、`OSLoader.sb` +736 B、`ExistOS.sys` **+840 B**；SRAM 余量 40,098 B。
+8. **显示（OP-009）**：guest flush 同步化（SWI 返回即完成）；挂起/恢复加 drain barrier（500 ms 超时仅计数、不阻塞恢复）；`DisplayPutStr` 判空；新增 `Disp Stats` 行；两条新 SWI 为纯增量，旧 guest 无影响。
+9. **镜像体积**：`rom.bin` +1,360 B、`OSLoader.sb` +1,360 B、`ExistOS.sys` **+920 B**。
 
 ---
 
@@ -155,7 +173,9 @@
 | 5 | `OSLoader/drivers/stmp_gpmi.c` ISR | 3 处链尾常量与链构造（`chains_write[10]`、`chains_erase[8]`）一一对应 |
 | 6 | `OSLoader/LowLevelAPI/llapi.c` | `volatile` 计数与 `uxQueueMessagesWaiting` 采样点不改变调度；`pRet` 在 ISR 置 `-1` 与 task 侧写回顺序 |
 | 7 | `System/graphics/UICore.h` / `UICore.cpp` | 标题生命周期（`pvPortMalloc`/`vPortFree` 成对）；`vsnprintf` 截断后 GBK 双字节是否可能被切断（截断在 `sizeof-1`，绘制侧对尾 NUL 已跳过）；`UI_DIR_NAME_MAX` 与 `FF_LFN_BUF` 同步；GBK 源文件是否保持编码（`git diff` 不应出现整文件行级差异） |
-| 8 | 编码/换行 | 10 个文件 `i/lf w/crlf`；`UICore.cpp` 为 GBK，合并后建议复查 `file` 输出与 `git ls-files --eol` |
+| 8 | 编码/换行 | 16 个文件 `i/lf w/crlf`；`UICore.cpp`、`SystemUI.c` 为 GBK，合并后建议复查 `file` 输出与 `git ls-files --eol` |
+| 9 | `OSLoader/drivers/display/display_up.c` | 通知值复用（`ulTaskNotifyTake`/`xTaskNotify` 是否与 LLAPI/其它任务的其它通知源冲突）；`disp_in_flight` 与 `disp_suspended` 的置位顺序；等待超时后队列项所有权仍归 display task；barrier 与 `vTaskSuspend(pUITask)` 的先后 |
+| 10 | `System/graphics/SystemUI.c` | GBK 文件中新增 `#include` 与两行 barrier 调用是否保持编码；`ll_disp_begin_suspend()` 失败（500 ms 超时）仍继续挂起是否可接受 |
 
 ---
 
@@ -172,6 +192,8 @@
 | OP-006 计数下限 | 计数器已可采样，未见非 0 panic/drop | 长时间压测观察 `P`/`D` |
 | OP-008 V4–V8 | 长目录列表、`fonts_hzk` 实际长度、GBK 往返、`getSuffix` 下标、稳定态 136 px 差异 | 构造大量文件/深层路径边界用例；V7 不可达可关闭 |
 | EMU-03 V1b/V2/V4/V5 | 点击无效根因、按键映射全表、镜像持久化、并入 EMU-02 | 见 `audit/06-emu03-graphics-keys.md` §10 |
+| OP-009 C4/C5/C6 | barrier 压测、`&fin` 悬垂注入、跳过 barrier 注入均未执行（需先确定 KhiCAS 挂起/恢复键序） | 先摸清 KhiCAS 挂起键序，再用 TEMP 注入验证 barrier 与悬垂 |
+| OP-009 真机显示 | EMU 下 LCDIF 为模型，时序/带宽未经真实硬件验证 | 真机跑桌面/文件管理器/挂起恢复，观察 `Disp Stats` 与画面 |
 
 ---
 
@@ -189,9 +211,9 @@ git merge --no-ff build-125-opt \
 **回滚**：逐点 revert 见 §3；整批回滚 `git revert --no-commit af62335..HEAD` 或直接回到 `af62335`。
 
 **离线物料**（`D:\github\HP39GLL\out\pr\`，2026-11-29 重生成）：
-- `patches/`：**23 个 `.patch`**（`git format-patch af62335..HEAD`，按序可 `git am`）
-- `build-125-opt.bundle`（**321,245 B**；`af62335..build-125-opt`，需本地已有 `af62335`）
-- `evidence/`：`emu02-op008-final.json`、`emu02-op008-verify.json`、`emu02-op006b-counters.json`、`emu03-emu03-k-cmp.json`、`emu03-emu03-filemgr2.json`（另有旧版 EMU-01/02/03 证据）
+- `patches/`：每个 commit 一个 `.patch`（`git format-patch af62335..HEAD -o patches`；含本 PR 文档 commit，按序可 `git am`）
+- `build-125-opt.bundle`（`af62335..build-125-opt`，需本地已有 `af62335`；体积以 `out/pr/` 实际为准）
+- `evidence/`：**13 份 JSON** —— `emu02-pr-validate-final`、`emu02-op006b-counters`、`emu02-op008-verify`、`emu02-op008-final`、`emu02-op009-verify`、`emu02-op009-wait1s`、`emu02-op009-final`、`emu03-emu03-verify`、`emu03-emu03-f2c`、`emu03-emu03-k-cmp`、`emu03-emu03-filemgr2`、`emu03-op009-c3`、`emu03-op009-c3-final`
 - `PR.md`：本文件副本
 
 ---
@@ -202,7 +224,7 @@ git merge --no-ff build-125-opt \
 | :--- | :--- |
 | `audit/00-baseline.md` | 构建/运行/模拟器基线（工具链、产物大小、EmuGII 版本） |
 | `audit/02-summary.md` | 阶段 2 总表：44 条 OP 排序、Top10、模块风险汇总 |
-| `audit/03-design-OP-001/002/003/004/005a/006/008.md` | 7 个单点设计（缺陷证据、补丁草案、A/B、回滚）+ 实施记录 |
+| `audit/03-design-OP-001/002/003/004/005a/006/008/009.md` | 8 个单点设计（缺陷证据、补丁草案、A/B、回滚）+ 实施记录 |
 | `audit/04-emu01-fullchain.md` | EMU-01：镜像注入全链路（偏移、SHA256、三组对照） |
 | `audit/05-emu02-harness.md` | EMU-02：统一验证入口（参数、JSON、已知缺陷） |
 | `audit/06-emu03-graphics-keys.md` | EMU-03：QMP 截图 + 键盘注入 + 稳定态 pixel golden（V1–V5 状态） |
