@@ -350,7 +350,7 @@ strcpy(str, s);
 
 ### 14.4 门禁结果
 
-**C1 构建**（删 `build/` 后 clean build）：**0 error / 9 warning（=基线）**，21 s；`rom.bin` 93,760 B、`OSLoader.sb` 93,984 B（loader 不变）、`System/ExistOS.sys` **5,275,852 B**（OP-008 后 5,275,772，**+80 B**）；`sys.elf` text 5,266,400 / data 4,948 / bss 28,960 / dec 5,300,308（以当次日志为准）；`rom.elf` 91,622/2,104/390,464/484,190 ⇒ SRAM 余 40,098 B。sys SHA 随 build stamp 变化（`6D024FE4…`）。
+**C1 构建**（删 `build/` 后 clean build）：**0 error / 9 warning（=基线）**，21 s；`rom.bin` **94,372 B**（OP-008 后 93,760，**+612 B**）、`OSLoader.sb` **94,608 B**（+624 B）、`System/ExistOS.sys` **5,275,852 B**（OP-008 后 5,275,772，**+80 B**）；`sys.elf` text 5,266,400 / data 4,948 / bss 28,960 / dec 5,300,308；`rom.elf` text 92,233 / data 2,104 / bss 389,852 / dec 484,189（相对 OP-008 的 91,622/2,104/390,464/484,190：text +611、bss −612，属链接布局位移）。sys SHA 随 build stamp 变化（`6D024FE4…`）。
 
 **C2 EMU-02**（fixture 注入 + 本次 loader/sys，全链路）：
 
