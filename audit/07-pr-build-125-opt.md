@@ -1,7 +1,7 @@
-# PR：`build-125-opt` — 审计驱动的 14 项固件修复 + 3 条验证链（阶段 5 完整版）
+# PR：`build-125-opt` — 审计驱动的固件修复 + 3 条验证链（阶段 5 完整版 v5）
 
-> 状态：**评审就绪（可合并）** ｜ 生成时间：2026-11-30（Asia/Shanghai；v4，阶段 5 收口）  
-> 基线：`af62335`（`upstream/build-125` = `tag build-125`，**零改动**） ｜ 头：`cd46510`（分支 `build-125-opt`，**58 commits**，含本 PR 文档）  
+> 状态：**评审就绪（可合并）** ｜ 生成时间：2026-12-01（Asia/Shanghai；v5，OP-009e 收口）  
+> 基线：`af62335`（`upstream/build-125` = `tag build-125`，**零改动**） ｜ 代码头：`cff64fb`（分支 `build-125-opt`，**61 commits**；含本 PR 文档 commit 后共 62）  
 > 仓库：`ExistOS-For-HP39GII` ｜ 平台：HP 39gII（STM32/STMP3770 + FreeRTOS + 自研 VM/UI）
 
 ## 1. 摘要
@@ -10,17 +10,17 @@
 
 | 类别 | 内容 |
 | :--- | :--- |
-| 正确性 | **OP-001** MSC 边界、**OP-002** MTD 重试死循环、**OP-003** GPMI psense 错链、**OP-004** panic 字面量、**OP-005a** 慢速 SWI 丢帧可见化、**OP-006/006b** 缺页出口收口+计数、**OP-007** binBuf 解耦+offset/短读写、**OP-008** UI 堆/字符串安全、**OP-009/009b/009c/009d** 显示帧缓冲生命周期（含挂起/恢复回归与残差修复）、**OP-010b** ZRAM OOM 回退与不可压缩直存 |
+| 正确性 | **OP-001** MSC 边界、**OP-002** MTD 重试死循环、**OP-003** GPMI psense 错链、**OP-004** panic 字面量、**OP-005a** 慢速 SWI 丢帧可见化、**OP-006/006b** 缺页出口收口+计数、**OP-007** binBuf 解耦+offset/短读写、**OP-008** UI 堆/字符串安全、**OP-009/009b/009c/009d** 显示帧缓冲生命周期（含挂起/恢复回归与残差修复）、**OP-010b** ZRAM OOM 回退与不可压缩直存、**OP-009e** KhiCAS 退出路径观测与入口键锁存复位 |
 | 性能 | **OP-032** 脏行聚合+批量窗口+状态栏整行+忙等可观测 |
-| 可观测性 | **OP-039** loader 任务栈水位 / `.sys_stack` 水位 / tick 丢弃 / 堆低水位 / ZRAM·swap 计数 / 统一统计行 |
+| 可观测性 | **OP-039** loader 任务栈水位 / `.sys_stack` 水位 / tick 丢弃 / 堆低水位 / ZRAM·swap 计数 / 统一统计行；**OP-009e** 键盘事件/捕获/溢出与 KhiCAS 退出标记 |
 | 验证链 | **EMU-01**（fixture 注入全链路）、**EMU-02**（统一门禁：构建→注入→限时冒烟→标记断言→JSON）、**EMU-03**（QMP 截图+键盘注入+稳定态像素 golden） |
 
 ## 2. 变更规模
 
-- **58 个 commit**：22 个有效固件 commit + 33 个验证链/文档 commit + 1 个被回退的 OP-010 及其 revert（净零）+ 1 个 PR 文档 commit。
-- **总 diff**：57 files **+9,722 / −240**；其中**源码 25 files +1,243 / −239**（`OSLoader/` 15 files、`System/` 8 files、根 `llapi_code.h`、`AGENTS.md`/`.gitignore` 为文档/仓库配置）。
-- **二进制影响**（相对基线 `af62335` 的 clean 产物）：`ExistOS.sys` 5,274,932 → **5,277,196 B（+2,264）**；`rom.bin` 93,012 → **96,204（+3,192）**；`OSLoader.sb` 93,248 → **96,432（+3,184）**；`rom.elf` dec 484,189 → **484,086（−103，RAM 未增）**。
-- 编码/换行：25 个源码文件全部 `i/lf w/crlf`；`UICore.cpp`、`SystemUI.c` 为 **GBK**，以字节级编辑，未改变编码。
+- **61 个 commit**（含本 PR 文档 commit 后 62）：**23 个有效固件 commit**（含 1 个 review cleanup）+ 1 对已抵消的 OP-010 试验/revert（净零）+ **36 个验证链/文档 commit**。
+- **总 diff**：62 files **+9,973 / −241**；其中**代码 29 files +1,320 / −240**（`OSLoader/` 17 files、`System/` 11 files、根 `llapi_code.h`），另有 `AGENTS.md`（+130）与 `.gitignore`（+4/−1）为文档/仓库配置，`audit/` 为设计/实施记录。
+- **二进制影响**（相对基线 `af62335` 的 clean 产物）：`ExistOS.sys` 5,274,932 → **5,277,756 B（+2,824）**；`rom.bin` 93,012 → **96,316（+3,304）**；`OSLoader.sb` 93,248 → **96,544（+3,296）**；`rom.elf` dec 484,189 → **484,083（−106，RAM 未增）**。
+- 编码/换行：29 个代码文件全部 `i/lf w/crlf`；`UICore.cpp`、`SystemUI.c` 为 **GBK**，以字节级编辑，未改变编码。
 
 ## 3. 逐 OP 摘要（commit / 门禁 / 实测）
 
@@ -35,9 +35,11 @@
 | OP-007 | `c2b2af6`,`1054438` | binBuf 私有 32 KiB（与 VM 页缓存解耦）+ VROM 128 页 + offset/短读写/编译期断言 | 0/9；EMU-02 PASS；EMU-03 0.0000；TEMP 别名 A/B 复现旧缺陷 | 后→前 revert |
 | OP-008 | `b82ba80`,`5eb5ecc` | UICore 标题/GBK 缓冲、文件管理器路径/名字边界与分配检查 | 0/9；EMU-03 0.0000 | 后→前 revert |
 | OP-009/009b/009c/009d | `86da719`,`c0bb0bd`,`8a181fe`,`235576b` | 显示队列悬垂/永久阻塞/UAF/撕裂/挂起闸门/计数；**009c** 同步 flush 被误拒的 P0 回归；**009d** 恢复后缓冲未初始化残差 | 0/9；EMU-02 PASS；EMU-03 0.0000；C4-a `Drops` 33,401→**0**；C4-b 恢复帧 0.0183→**0.0015** | 后→前 revert |
+| OP-010 | `8ded3af` → revert `9281348` | ZRAM 事务化/直存/溢出的首版（试验对，净零，**不要合入**） | 被 EMU-03 抓出 guest MEMORY UNMAP → 回退 | 已抵消 |
 | OP-010b | `aa80359` | ZRAM 写回事务化、不可压缩页直存、池满 swap 溢出、错误码/计数（根因：槽位掩码 8B↔TLSF 4B 对齐） | 0/9；EMU-02+EMU-03 双 PASS；TEMP A/B/C 覆盖 OOM 复现/溢出/直存 | `git revert aa80359` |
 | OP-032 | `d915de5`,`e1de985` | guest 侧脏行位图+全宽行带批量+时钟/指示器优化+KhiCAS 脏行；loader 侧指示器整行写+flush 计数+LCD 忙等计数 | 0/9；EMU-02 PASS；EMU-03 0.0000；KhiCAS `Drops`=0；**实测首屏 flush 554→11（−98.0%）、969→128 KB（−86.8%）** | 后→前 revert |
 | OP-039 | `99eff8e`,`69ad475`,`c468c62` | loader 15 任务栈水位、`.sys_stack` 水位、tick skip/LLIRQ 深度、HeapMin、ZRAM/swap 计数、统一统计行（`OP039_ENABLE` 可关） | 0/9；EMU-02 PASS；`OP039_ENABLE=0` 体积=基线 | 后→前 revert |
+| OP-009e | `8865f62` | loader 键事件/捕获/队长计数；KhiCAS 键/退出标记；进会话前清 SHIFT 锁存 | 0/9；EMU-02 PASS；EMU-03 0.0000；C4-b 2/2 退出、`Evt==Capt`、`Ovf`=0 | `git revert 8865f62` |
 
 > 每个 OP 的完整缺陷证据、方案 M1–Mn、决策 D1–Dn、A/B 与遗留项见 `audit/03-design-OP-*.md` 的「实施记录」章节；汇总见 `audit/05-stage5-wrapup.md`。
 
@@ -45,9 +47,10 @@
 
 | 项 | 命令/tag | 结果 | 证据 |
 | :--- | :--- | :--- | :--- |
-| clean build | 删 `build/` 后 `cmake --build` | **0 error / 9 warning（=基线）**，13 s；`sys` 5,277,196 B | `out/emu02/runs/op009d-final/build.log` |
-| 统一回归门禁 | EMU-02 `-Tag op009d-final -Seconds 120` | **PASS**：Booting 2 / SysBooting 1 / STATUS 2 / VMEnable 1；panic·timeout·psense·noSystem·interrupted = 0；159 行 | `out/emu02/runs/op009d-final/result.json` |
-| 稳定态像素 golden | EMU-03 `-Tag op009d-golden`（`f2@142,200,230`，crop `22,190,553,409`） | **PASS**：t=200/230 `ratio=0.0000` | `out/emu03/runs/op009d-golden/` |
+| clean build | 删 `build/` 后 `cmake --build` | **0 error / 9 warning（=基线）**，10 s；`sys` 5,277,756 B | `out/emu02/runs/op009e-final2/build.log` |
+| 统一回归门禁 | EMU-02 `-Tag op009e-final2 -Seconds 120` | **PASS**：Booting 2 / SysBooting 1 / STATUS 6 / VMEnable 1；panic·timeout·psense·noSystem·interrupted = 0；449 行 | `out/emu02/runs/op009e-final2/result.json` |
+| 稳定态像素 golden | EMU-03 `-Tag op009e-golden2`（`f2@142,200,230`，crop `22,190,553,409`） | **PASS**：t=200/230 `ratio=0.0000` | `out/emu03/runs/op009e-golden2/` |
+| KhiCAS 进出/恢复 | EMU-03 `op009e-c4b-final`（430 s，两循环） | **2/2 退出成功**；`Quit: enter/done` 成对；`Evt==Capt 18/18`、`Ovf:0`；恢复桌面 **0.0015** | `out/emu03/runs/op009e-c4b-final/` |
 | 显示挂起/恢复 | EMU-03 C4-a `op009c-c4a-05` | KhiCAS 显示正常，`Drops` 全程 **0**（修复前 33,401） | `out/emu03/runs/op009c-c4a-05/` |
 | 显示恢复残差 | EMU-03 C4-b `op009d-c4b-p1` / `-mc2` | 两次独立循环恢复帧 **0.0015**（≤0.005），原 0.0183–0.0184 | `out/emu03/runs/op009d-c4b-p1/`、`…-mc2/` |
 | OP-032 A/B 实测 | EMU-03 `op032-meas-off` / `-on`（仅 `batch_enabled` 开关） | 首屏 `Flush` **554→11**（−98.0%）、`FlushKB` **969→128**（−86.8%）、`LCDWaitTO` 55,270→26,061 | `out/emu03/runs/op032-meas-off/`、`…-on/` |
@@ -116,6 +119,10 @@
 | 55 | `b3031c8` | 文档/工具 | docs: OP-009d resume repaint record (C4-b residue 0.0183 -> 0.0015) |
 | 56 | `f4669dd` | 文档/工具 | docs: stage-5 wrap-up (implementation table, gates, measurements, V1-V5) |
 | 57 | `cd46510` | 文档/工具 | docs: measure OP-032 batch A/B (boot/first-frame flush 554 -> 11, bytes 969 -> 128 KB) |
+| 58 | `804027b` | 文档/工具 | docs: PR package v4 for the 58-commit stage-5 line (14 fixes, 3 validation lanes, measured OP-032 A/B) |
+| 59 | `1be8b13` | 文档/工具 | docs: OP-009e stage-3 design (KhiCAS exit key-sequence instability, level-vs-event root cause) |
+| 60 | `8865f62` | 固件 | khicas: observe key/quit path and clear stale key latches on entry (OP-009e) |
+| 61 | `cff64fb` | 文档/工具 | docs: OP-009e implementation record (H1 disproved, V2 reattributed, minimal hardening) |
 
 ## 6. 评审要点（重点看）
 
@@ -123,28 +130,29 @@
 2. **内存布局**：OP-007 把 `binBuf` 从 VM 页缓存别名（`nm` 验证旧实现与 `CachePageTotal` 同址）改为 32 KiB 私有区，并把 VROM 页缓存 160→128、`TOTAL_MEM_PAGE` 292→260；地址 `binBufStorage 0x17834/0x8000`、`CachePageTotal 0x4c000/0x2a000`、`ZRAM 0x34ddc/0x17000` 无重叠。
 3. **ZRAM 槽位编码**：OP-010b 低 2 位标记（0 空 / 1 swap / `ptr|2` 直存），掩码 `~3u`，依赖 `ZRAM[] aligned(4)`；请复核 `vmMgr.c` 的 save/load/overflow 三条路径与 `ZRAMAddress_Tab` 生命周期。
 4. **批量绘制**：OP-032 在 guest 侧按 16 B 行位图聚合、≤4 段、间隙≤2 合并，flush 上限 32,512 B < LLAPI 33 KiB；`setBatch(false)` 保留直通兜底；`mark_rows` 对 `y≥disp_h` 截断（修掉基线 127 行越界读）。
-5. **可观测性默认开启**：OP-039 统计行每 3 s 输出，`OP039_ENABLE=0` 时体积与基线一致（rom.bin/sb 逐字节）。
+5. **可观测性默认开启**：OP-039/OP-009e 统计行每 3 s 输出，`OP039_ENABLE=0` 时体积与基线一致（rom.bin/sb 逐字节）。
 
 ## 7. 合并建议
 
 - **不要 squash**，保留逐点 revert 粒度。
-- 上游若只想要最小修复集，可只 cherry-pick 固件 commit：`fca3aa2 63caa01 95f8133 8220f95 4d75862 84c93da ff9408e 8884ab5 b82ba80 5eb5ecc 86da719 c0bb0bd 8a181fe 99eff8e 69ad475 c468c62 d915de5 e1de985 aa80359 c2b2af6 1054438 235576b`（22 个；`8ded3af` 与 `9281348` 为已抵消的 OP-010 试验对，可不取）。
+- 上游若只想要最小修复集，可只 cherry-pick 固件 commit：`fca3aa2 63caa01 95f8133 8220f95 4d75862 84c93da ff9408e 8884ab5 b82ba80 5eb5ecc 86da719 c0bb0bd 8a181fe 99eff8e 69ad475 c468c62 d915de5 e1de985 aa80359 c2b2af6 1054438 235576b 8865f62`（23 个；`8ded3af` 与 `9281348` 为已抵消的 OP-010 试验对，可不取）。
 - 推荐合并顺序：若需重放，直接 `git am patches/*.patch`（patches 已按时间顺序生成）。
 
 ## 8. 材料清单（`out/pr/`）
 
-- `patches/`：**58 个 `.patch`**（`git format-patch af62335..build-125-opt`，按序可 `git am`）。
+- `patches/`：**62 个 `.patch`**（`git format-patch af62335..build-125-opt`，按序可 `git am`）。
 - `build-125-opt.bundle`：`af62335..build-125-opt` 的离线 bundle（需本地已有 `af62335`）。
-- `evidence/`：最新门禁 `result.json`（EMU-02/EMU-03，含 OP-009c/009d、OP-010b、OP-032、OP-039、OP-007 与 A/B 实测）。
+- `evidence/`：最新门禁 `result.json`（EMU-02/EMU-03，含 OP-009c/009d/009e、OP-010b、OP-032、OP-039、OP-007 与 A/B 实测）。
 - `PR.md`：本文件副本。
 
 ## 9. 未覆盖与遗留
 
 | 项 | 说明 | 建议 |
 | :--- | :--- | :--- |
-| 真机验证 | USB MSC 枚举、NAND 坏块/超时注入、psense 失败注入、KhiCAS 挂起/恢复、掉电 | 需真机，EMU 不能替代（V4） |
-| C4-b 退出稳定性 | SHIFT+ON 后需连按 HOME；偶发丢键或 KhiCAS `memory error`（既有键序问题） | 后续 OP-009e 单独处理（V2） |
+| 真机验证 | USB MSC 枚举、NAND 坏块/超时注入、psense 失败注入、KhiCAS 挂起/恢复、掉电、键速/长按 | 需真机，EMU 不能替代（V4/V5/V6） |
+| KhiCAS 退出 | V2 已重定性：`Taper HOME` 是入口横幅（非退出确认）、`memory error` 是入口内存不足对话框；HP39GII 退出键为 SHIFT+ON，EMU 下 2/2 成功；真机键速待回归 | 真机 + OP-009e-B（入口堆余量预检，阈值待定） |
 | OP-009d 残余 | 恢复后 LCD 左侧 1–2 px 竖边，ratio 0.0015（≤0.005 达标） | 可选打磨（V1） |
+| EMU-03 键位口径 | `home` 无 QCODES 映射且与 HP39GII 键位语义不同；后续统一 `shift`+`esc` 退出 | 测试脚本说明已入 `03-design-OP-009e.md` §11 V9 |
 | 未实施候选 | OP-005b、011–031、033–038、040–044 | 按 ROI 后续评审 |
 | PR 推送 | 本包**只生成不推送**；`upstream/build-125` 保持 `af62335` | 由维护者决定合并方式 |
 
@@ -161,7 +169,7 @@ cmake --build <repo>/build --parallel 8
 powershell -ExecutionPolicy Bypass -File out/emu02/emu02.ps1 -Tag local-check -Seconds 120
 
 # 稳定态像素 golden
-python out/emu03/emu03.py --tag local-golden --seconds 260 `
+python out/emu03/emu03.py --tag local-golden --seconds 250 `
   --schedule "f2@142,200,230" --key-hold-ms 600 `
   --golden-set desktop2 --diff-crop "22,190,553,409"
 ```
