@@ -37,7 +37,24 @@
 - tick/队列：`TickGen` 持续增长、`TickSkip:0`；`IRQMax:32`（启动突发后不再增长）、`IRQResetDrop:0`。
 - 内存/压缩：`ZRAM:22704/94208`（Cr≈14–21%）、`HeapMin` 稳定、`ZOOM/ZOOMp/SwpOut/SwpIn` 正常路径全 0。
 - 显示（OP-032 后，桌面空闲 3 s 采样）：`Flush` 每次 +3–4、`FlushKB` 每次 +16 KB（≈4 KB/次），`RectMax:32512`；KhiCAS 1bpp 路径 `Drops`=0。
+  - **实测空闲率**（`op009d-golden`，TickGen 1251→6279 窗口）：≈**1.3 次 flush/s、≈4.5–5.5 KB/s**。
 - 缺页：`PF Stats E:889 P:0 D:0 VRAM:500 VROM:385`（正常负载无 D 类缺页）。
+
+### 3.1 OP-032 批量绘制 A/B 实测（2026-11-30）
+
+**方法**：同一镜像、同一 EMU-03 日程（`f2@142,200,230`，260 s），仅把 `UI_Display` 的 `batch_enabled` 临时置 `false`（等价 OP-032 之前「每个绘图原语一次全宽 flush」），TEMP 标记提交前归零；两组均 clean 状态可复现（EMU-03 golden t=200/230 均 `0.0000`，屏幕内容一致）。
+
+| 指标（loader `Disp Stats`，boot→CreateUI→首屏绘制完成，TickGen≈1250） | 批量关闭（pre-032 等价） | 批量开启（OP-032） | 变化 |
+| :--- | :--- | :--- | :--- |
+| `Flush`（SWI 次数） | **554** | **11** | **−98.0%** |
+| `FlushKB`（传输字节） | **969 KB** | **128 KB** | **−86.8%** |
+| `RectMax` | 32,512 | 32,512 | 全屏单次上限一致 |
+| `LCDWaitTO`（驱动忙等超时计数） | 55,270 | 26,061 | −52.8% |
+| `Drops` / `Max` | 0 / 0 | 0 / 0 | 无回归 |
+
+- 「首屏绘制 **554** 次 flush」与设计估算「控制台整屏 ≈660 SWI」同量级，交叉验证了解析模型。
+- 空闲稳态（批量开启）：≈**1.3 flush/s、≈5 KB/s**；批量关闭下的空闲稳态无法在同日程内取样（loader 状态输出在 guest 接管后停止），登记为取证局限；但 boot/首屏这一最大流量场景已覆盖。
+- 证据：`out/emu03/runs/{op032-meas-off,op032-meas-on}/`（含 `serial.log`、`result.json`、截图）；回收：`batch_enabled` 已还原为 `true`，`TEMP_OP032` 命中 0、`git status` 干净。
 
 ## 4. 遗留项（按优先级）
 
