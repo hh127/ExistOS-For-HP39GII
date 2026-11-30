@@ -111,3 +111,62 @@ EMU-03 中 KhiCAS 的**进入**稳定，**退出**不稳定：`SHIFT`（置 keyS
 | V4 | `vGL_Initialize()` 失败分支恢复 UI | 构造 OOM 失败（TEMP 注入）验证 `SystemUIResume` 对称 |
 | V5 | SWI +106 空闲 | 实施时复核 `llapi_code.h`/`vectors.c` 全表 |
 | V6 | 真机键速/长按差异 | EMU 600 ms hold ≠ 真机，真机需人工回归 |
+
+## 11. 实施记录（阶段 4，2026-11-30，用户批准后执行）
+
+### 11.1 结论先行：H1 被实测否定，V2 不属于键传输缺陷
+
+C1 计数器在 EMU-03 上的实测（全部为 600 ms hold，golden crop `22,190,553,409`）：
+
+| tag | 时长 | 进入 | 退出 | loader `Key Stats` | 结论 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `op009e-c1-exit1` | 300 s | 1 | 1（`Quit: enter`→`done`，home=0） | Evt 6 / Capt 6 / Ovf 0 | 单次退出成功 |
+| `op009e-c1-cycle2` | 300 s | 2 | 2（两次 `Quit: done`） | Evt 34 / Capt 34 / Ovf 0 | 两循环成功 |
+| `op009e-c1-stress1` | 470 s | 2 | 2 | Evt 18 / Capt 18 / Ovf 0 | 两循环成功 |
+| `op009e-c4b-final` | 430 s | 2 | 2 | Evt 18 / Capt 18 / Ovf 0 | 两循环成功；t=200/230 golden 0.0015 |
+| `op009e-c4b-final2`（含复位） | 430 s | 1 | 1 | Evt 18 / Capt 18 / Ovf 0 | 第二个循环未按调度进入（V8） |
+
+- loader 侧 `key_task`/`key_task_capt` 在所有样本中 **Evt==Capt、Ovf=0** ⇒ 扫描→capt 队列与 `g_latest_key_status` 链路**没有观测到事件丢失**。
+- 干净退出**不需要 HOME**（`Quit: enter home=0` 多次出现）；`Quit: enter → done` 间隔 <1 s，未观测到 H2 的长时间阻塞。
+- **因此不实施 M1**（不新增 `LL_FAST_SWI_POP_KEY`、不把 `vGL_getkey` 切换为事件语义）：修复前提不成立，改动只会扩大回归面。M3（退出看门狗）亦不做（无超时证据）。
+
+### 11.2 `Taper HOME…` 与 `memory error` 的真实语义（源码定案）
+
+`Libs/src/khicas/kdisplay.cc`（预编译 KhiCAS 的源码副本，本仓库只作证据，不修改）：
+
+- `restore_session()` 失败分支打印 `Taper HOME plusieurs fois` / `pour quitter KhiCAS.` / `quittez Khicas (HOME HOME HOME)` —— 这是**入口欢迎横幅**的通用移植文案（NumWorks/Nspire 口径），**不是退出确认**；HP39GII 的真实退出键是 `SHIFT`+`ON`（`khicas_stub.cpp:349-380`）。`op009-c4b-homeonly` 样本已证“只按 HOME 不退出”，符合源码。
+- `kcas_main()` 主循环：`if ((expr = xcas::Console_GetLine(contextptr)) == NULL){ confirm("memory error",""); break; }` —— `memory error` 来自 `CONSOLE_MEM_ERR`（`console_malloc` 失败，即**入口/会话内存不足**），不是会话保存失败。
+- `confirm()` 只接受 `KEY_CTRL_F1`/`KEY_CTRL_F6`（`EXE→F1`，`AC/EXIT/MENU→F6`），HOME/SHIFT 被循环吞掉 ⇒ 一旦进入该对话框，按 HOME 永远不会关闭，形成“退出键序卡死”的错觉。
+- `SetQuitHandler(quit_save_session)`，`quit_save_session() = xcas::save_session(contextptr)`；该回调在 stub 的 ON 分支内同步调用，实测 <1 s 返回。
+
+### 11.3 采纳的最小实现（commit `8865f62`，6 文件 +77/−1）
+
+- 观测（常驻，非 TEMP）：
+  - `OSLoader/drivers/input/keyboard_up.c`：`g_key_evt_cnt`（`key_task` 检测到的原始变化）、`g_key_capt_cnt`（`key_task_capt` 消费数）、`g_key_q_ovf`（`xQueueSend` 失败）；`OSLoader/start.c` 在 `Disp Stats` 后打印 `Key Stats: Evt:%lu Capt:%lu Ovf:%lu`。
+  - `System/applications/user/khicas/kcasporing_gl.c`：`g_kc_key_calls/g_kc_key_events/g_kc_home_seen/g_kc_on_seen/g_kc_shift_seen`；`vGL_consoleTask` 只在计数变化时打印 `KhiKey:`，并以 15 s 心跳证明任务存活（避免日志洪水）。
+  - `System/applications/user/khicas/khicas_stub.cpp`：`Quit: enter home=… on=… shift=… evt=…` 与 `Quit: done home=… evt=…` 两条退出标记。
+- 加固：新增 `vGL_keyStateReset()`（`kcasporing_gl.c` 实现、`kcasporing_gl.h` 声明），在 `System/utils/test.cpp` 的 `testcpp()` 调 `vGL_Initialize()` 前清 `keyStatus=0; rshift=0;` —— 防止上一会话异常退出遗留的 SHIFT 锁存改变下一会话第一次 SHIFT 的语义（跨任务 static 状态泄漏）。
+
+### 11.4 门禁与尺寸
+
+- clean build（删 `build/`）：**0 error / 9 warning（=基线）**，10 s。
+- 尺寸：`rom.elf` text **94,167** / data 2,112 / bss **387,804** / **dec 484,083（−3 vs OP-009d）**；`rom.bin` **96,316**、`OSLoader.sb` 96,544、`ExistOS.sys` **5,277,756（+560 vs 5,277,196）**。
+- EMU-02 `op009e-final2`：**PASS**（449 行；Booting 2 / SysBooting 1 / STATUS 6 / VMEnable 1；panic·timeout·psense·noSystem·interrupted 全 0）。
+- EMU-03 `op009e-golden2`：**PASS**（t=200/230 `ratio=0.0000`，116,289 px 全覆盖）。
+- EMU-03 C4-b：`op009e-c4b-final`（C1-only 镜像）2/2 退出成功、桌面恢复 0.0015、`Evt==Capt 18/18`、`Ovf 0`；`op009e-c4b-final2`（含复位镜像）1/1 退出成功（第二循环未按调度进入，见 V8）。
+- 证据目录（仓外，不提交）：`out/emu02/runs/op009e-final2`、`out/emu03/runs/{op009e-golden2,op009e-c1-exit1,op009e-c1-cycle2,op009e-c1-repro1,op009e-c1-stress1,op009e-c4b-final,op009e-c4b-final2}`。
+
+### 11.5 V 清单更新
+
+- **V1 已答**：H1 不成立（loader Evt==Capt、Ovf 0；KhiCAS 侧 `Quit` 成对）。
+- **V2 已答**：`memory error` = KhiCAS `console_malloc` 失败（入口内存不足），非会话保存。
+- V3/V4/V5 **不适用**（未实施 M1、未提前置 `khicasRunning=false`、无新 SWI）。
+- V6（真机）仍待：SHIFT+ON 在真机长按/键速下未回归。
+- **新增 V7**：入口 OOM 对话框只能由 F1/Back 关闭；是否在 KhiCAS 入口前做 guest 堆余量预检（并给用户可读提示）尚未设计——阈值不确定，暂不做。
+- **新增 V8**：同一 430 s 窗口内第二次进入/退出的复现不稳定（`op009e-c4b-final2` 只完成 1 次），C4-b “≥9/10” 需拆成多次短 run 或延长窗口后另行统计。
+- **新增 V9**：EMU-03 的 `home` 无 QCODES 映射（`emu03.py:42-47`），以原始 qcode 注入，frontpanel 有 Home 键（`hp39gii_frontpanel.c:652`，`HP39GII_FP_KEY(2,0)`）但 KhiCAS 的 HOME 语义与 HP39GII 真实键位存在移植口径差；后续测试应以 `shift`+`esc` 为唯一退出键序。
+
+### 11.6 回滚
+
+`git revert 8865f62`：观测与入口复位都不切换行为，回滚零风险；回滚后 `Key Stats`/`KhiKey`/`Quit` 行消失，KhiCAS 键锁存恢复旧语义。
+
