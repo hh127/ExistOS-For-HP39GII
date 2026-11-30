@@ -8,6 +8,11 @@ typedef struct CheckKey_t {
 } CheckKey_t;
 
 volatile uint32_t g_latest_key_status;
+
+/* OP-009e: key event observability (C1) */
+volatile uint32_t g_key_evt_cnt;   /* raw changed-key events from the 20 ms scanner */
+volatile uint32_t g_key_capt_cnt;  /* events consumed by the capture task */
+volatile uint32_t g_key_q_ovf;     /* keyQueue send failures */
 static QueueHandle_t KeyCheckList;
 
 void key_svcInit() {
@@ -38,6 +43,7 @@ void key_task_capt()
     for(;;)
     {
         xQueueReceive(keyQueue, &kval, portMAX_DELAY);
+        g_key_capt_cnt++;
         ck = kval & 0xFFFF;
         cp = (kval >> 16) & 1;
 
@@ -159,7 +165,10 @@ void key_task() {
             //ck = k;
             //cp = press;
 
-            xQueueSend(keyQueue, &key_notify, portMAX_DELAY);
+            g_key_evt_cnt++;
+            if (xQueueSend(keyQueue, &key_notify, portMAX_DELAY) != pdTRUE) {
+                g_key_q_ovf++;
+            }
             /*
             if(xQueueReceive(KeyCheckList, &task, 0) == pdTRUE)
             {

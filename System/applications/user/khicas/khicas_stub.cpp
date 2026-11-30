@@ -53,6 +53,9 @@ int rshift = 0;
 
 void (*XcasExitCb)(void) = NULL;
 
+/* OP-009e: key counters owned by kcasporing_gl.c (C1) */
+extern uint32_t g_kc_key_calls, g_kc_key_events, g_kc_home_seen, g_kc_on_seen, g_kc_shift_seen;
+
 /*
 void dConsolePut(const char * S){
   //if (!dconsole_mode)
@@ -350,6 +353,9 @@ int GetKey(int *key) {
         {
 
             if(keyStatus & 1){
+                printf("Quit: enter home=%lu on=%lu shift=%lu evt=%lu\n",
+                       (unsigned long)g_kc_home_seen, (unsigned long)g_kc_on_seen,
+                       (unsigned long)g_kc_shift_seen, (unsigned long)g_kc_key_events);
                 if(XcasExitCb)
                 {
                     
@@ -368,6 +374,7 @@ int GetKey(int *key) {
                     vTaskDelay(pdMS_TO_TICKS(1000));
 
                     //lv_obj_invalidate(lv_scr_act());
+                    printf("Quit: done home=%lu evt=%lu\n", (unsigned long)g_kc_home_seen, (unsigned long)g_kc_key_events);
                     SystemUIResume();
 
                     vTaskDelete(NULL);

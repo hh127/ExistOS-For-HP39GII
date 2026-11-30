@@ -13,6 +13,9 @@ extern "C" {
 
 int vGL_Initialize() ;
 
+/* OP-009e: reset SHIFT/RSHIFT latches inherited from a previous KhiCAS session. */
+void vGL_keyStateReset(void);
+
 void vGL_putString(int x0, int y0, const char *s, int fg, int bg, int fontSize);
 void vGL_putChar(int x0, int y0, char ch, int fg, int bg, int fontSize);
 void vGL_reverseArea(unsigned int x0, unsigned int y0, unsigned int x1, unsigned int y1) ;

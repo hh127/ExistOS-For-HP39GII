@@ -50,6 +50,25 @@ static bool ImmediateRefrush = false;
 extern bool khicasRunning;
 int khicas_1bpp=1; // assumes W is a multiple of 8
 
+/* OP-009e: KhiCAS-side key observability (C1) */
+uint32_t g_kc_key_calls;
+uint32_t g_kc_key_events;
+uint32_t g_kc_home_seen;
+uint32_t g_kc_on_seen;
+uint32_t g_kc_shift_seen;
+
+/* OP-009e: keyStatus/rshift live in khicas_stub.cpp (extern "C", C linkage) and
+   survive between sessions; clear them before a new KhiCAS session starts so a
+   stale SHIFT latch cannot invert the first SHIFT press of the next session. */
+extern char keyStatus;
+extern int rshift;
+
+void vGL_keyStateReset(void)
+{
+    keyStatus = 0;
+    rshift = 0;
+}
+
 /* OP-032: dirty row bitmap for the 1bpp path (127 rows -> 16 B). */
 static uint32_t vs_dirty[4] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
 static inline void vGL_mark_row(int y) {
@@ -445,6 +464,7 @@ void vGL_concurEnable(bool enable)
 
 static void vGL_consoleTask(void *arg)
 {
+    uint32_t kc_round = 0;
     while(1)
     { 
         if(cursor_enable)
@@ -452,6 +472,28 @@ static void vGL_consoleTask(void *arg)
             vGL_concur_reverse();
         }
         vTaskDelay(pdMS_TO_TICKS(500));
+        kc_round++;
+        /* OP-009e: print only when a counter changes, plus a 15 s liveness heartbeat,
+           so an idle KhiCAS console does not flood the serial log. */
+        if (kc_round >= 30u) {
+            static uint32_t last_calls, last_evt, last_home, last_on, last_shift;
+            if (last_calls != g_kc_key_calls || last_evt != g_kc_key_events ||
+                last_home != g_kc_home_seen || last_on != g_kc_on_seen ||
+                last_shift != g_kc_shift_seen) {
+                last_calls = g_kc_key_calls;
+                last_evt = g_kc_key_events;
+                last_home = g_kc_home_seen;
+                last_on = g_kc_on_seen;
+                last_shift = g_kc_shift_seen;
+                printf("KhiKey: calls=%lu evt=%lu home=%lu on=%lu shift=%lu\n",
+                       (unsigned long)g_kc_key_calls, (unsigned long)g_kc_key_events,
+                       (unsigned long)g_kc_home_seen, (unsigned long)g_kc_on_seen, (unsigned long)g_kc_shift_seen);
+            } else if ((kc_round % 30u) == 0u) {
+                printf("KhiKey: heartbeat calls=%lu evt=%lu\n",
+                       (unsigned long)g_kc_key_calls, (unsigned long)g_kc_key_events);
+            }
+            kc_round = 0;
+        }
         if(!khicasRunning)
         {
             vTaskDelete(NULL);
@@ -518,6 +560,7 @@ bool vGL_chkEsc()
  
 bool vGL_getkey(int *keyid)
 {
+    g_kc_key_calls++;
     uint32_t keys, key, kpress;
     static uint32_t last_key;
     static uint32_t last_press;
@@ -544,6 +587,12 @@ bool vGL_getkey(int *keyid)
     last_key = key;
     last_press = kpress;
 
+    if (kpress) {
+        g_kc_key_events++;
+        if (key == KEY_HOME) g_kc_home_seen++;
+        else if (key == KEY_ON) g_kc_on_seen++;
+        else if (key == KEY_SHIFT) g_kc_shift_seen++;
+    }
     *keyid = key;
     return kpress;
 }
