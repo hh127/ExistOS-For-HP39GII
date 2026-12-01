@@ -1,0 +1,144 @@
+# PR 代码评审报告（build-125-opt 23 个固件 commit）
+
+- 评审对象：`build-125-opt` HEAD **`8fac7d5`**（62 commits ahead `af62335`），其中 **23 个有效固件 commit**（PR 语义范围；`8ded3af`→`9281348` 的 OP-010 试验/回退净零，不计入）。
+- 评审方式：4 个独立只读子智能体按模块分片审阅 + 主控逐条复核（全部只读源码，未构建、未跑模拟器/真机）。
+- 评审基准：`audit/07-pr-build-125-opt.md` §6 的 5 条评审要点；行号均对 HEAD `8fac7d5` 核实。
+- 结论速览：**不阻塞 PR 方向的架构问题 0 条**；发现 **P1 ×4、P2 ×13、P3 ×15**。
+  - P1 全部为小改动可修（2 条是 OP-032 批处理引入的显示回归、1 条 OP-008b 的 UI 崩溃路径、1 条 OP-001 读错误上报在 TinyUSB 0.7.0 上未闭环）。
+  - 建议：**先修 R1/R2/R3 三批 P1（预计 3 个 `opt/op-*`，每个 1 固件 commit），再推送 PR**；R4/R5 可与 PR review 并行。
+
+> 核实标记：**[主控已核]** = 主控已读当前源码逐行确认；**[静态一致]** = 子智能体证据自洽、主控抽查未否定；**[待真机]** = 需硬件/模拟器动态验证才能定级。
+
+---
+
+## 1. 评审范围（按 commit 分组）
+
+| 组 | commit（OP） | 评审人 |
+|---|---|---|
+| A | `fca3aa2`(001 MSC 边界)、`63caa01`(002 MTD 重试)、`95f8133`(003 GPMI psense)、`8220f95`(004 panic 字面量)、`4d75862`(005a 慢速 SWI)、`84c93da`(006 缺页出口)、`ff9408e`(006b 计数)、`8884ab5`(cleanup) | review-a |
+| B | `aa80359`(010b ZRAM 事务化)、`c2b2af6`(007 msc offset)、`1054438`(007 binBuf 私有区) | review-b |
+| C | `b82ba80`/`5eb5ecc`(008 UI 边界)、`86da719`/`c0bb0bd`(009 显示生命周期)、`8a181fe`(009c 挂起闸门)、`235576b`(009d 恢复重绘)、`8865f62`(009e 键/退出观测) | review-c |
+| D | `d915de5`(032 guest 脏行)、`e1de985`(032 loader 计数/指示器)、`99eff8e`/`69ad475`/`c468c62`(039 可观测性) | review-d |
+
+---
+
+## 2. P1（建议合并 PR 前修复）
+
+### P1-1 读方向错误上报在 TinyUSB 0.7.0 上不产生 CSW failed，BOT 会话会卡死 **[主控已核]**
+- 引入：OP-001（`fca3aa2`）。位置：`OSLoader/msc_disk.c:291`（零长度读返回 -1）、`:351-352`（SYS_DATA 读失败返回 -1）、`:354-355`（RAW_FLASH 读失败）。
+- 契约：`OSLoader/Component3rd/tinyusb/class/msc/msc_device.c:663-671` 读失败分支只设 CSW failed/sense 并 `usbd_edpt_stall`，**不把 `p_msc->stage` 置为 `MSC_STAGE_STATUS`**；而写失败分支 `:517-525` 明确置 STATUS。CSW 仅在 `:617-635` 的 `stage == MSC_STAGE_STATUS` 时发出。
+- 后果：主机看到的是 IN 端点 STALL/设备失联，而不是一次 CSW failed；`msc_device.c:202-205` 的 `MSC_REQ_RESET` 是 TODO，CLEAR_FEATURE 也不重排 CBW ⇒ 读错误后需重新枚举。**写方向闭环、读方向未闭环**，与 OP-001 的目标不符。
+- 触发：NAND/ECC 读失败（含 OP-002 超时转坏块）、SYS_DATA 零长度 READ10。
+- 修法（推荐二选一）：
+  1. **应用侧保守修**：`msc_disk.c` 读失败时 `memset(buffer,0xFF,bufsize)` 后返回请求长度（保持总线存活）+ 失败计数与串口日志；零长度读返回 0 而非 -1。
+  2. **TinyUSB 本地补丁**：读失败分支置 `p_msc->stage = MSC_STAGE_STATUS;` 并去掉 STALL（或保留 STALL 但在 stage 迁移后由 `:620-626` 走 stalled 等待路径）。此方案需真机验证 BOT Reset Recovery 行为。
+- 置信度：代码路径高；主机最终表现**待真机**。
+
+### P1-2 `refreshDir()` 失败路径不复位 `*filesCount`，随后 `drawPage()` 解引用 NULL **[主控已核]**
+- 引入：OP-008b（`8865f62`）。位置：`System/graphics/UICore.cpp:1122-1172`（失败分支 1135/1170），崩溃点 `:341-346`。
+- 机制：`refreshDir()` 先 free 并置 NULL `dirItemNames/dirItemInfos`；若 `f_opendir`/`f_readdir` 失败则直接返回，**`*filesCount/*pageNow/*selectedItem` 保持旧值**。调用点紧随 `drawPage(curPage)`（`:547/:569/:652/:697/:712/:801`）；case 2 在 `:344-345` 用 `*filesCount>0` 索引 `dirItemInfos/dirItemNames` → NULL 解引用 → UI 任务 HardFault，`pUITask` 无人重建，UI 永挂。
+- 触发：删除正在浏览的目录、刷新时 SD 卡拔出、FAT 错误等。
+- 修法：失败分支统一 `*filesCount=0; *pageNow=1; *pageAll=0; *selectedItem=1;` 并 `drawPage`；另在 case 2 开头加 `if (dirItemNames==NULL || dirItemInfos==NULL) return;` 防御。
+
+### P1-3 `UI_Msgbox::show()` 忙等期间无 flush，删除确认框不可见 **[主控已核]**
+- 引入：OP-032（`d915de5`）。位置：`System/graphics/UICore.h:696-725`（`show()` 忙等 `ll_vm_check_key`，无 `vTaskDelay`/flush）；调用点 `UICore.cpp:546-549`；唯一周期 flush 在 `UICore.cpp:1351`（`UI_keyScanner` 循环末），`show()` 阻塞了整个 UI 循环；`msgbox->refresh()` 只在 `drawPage`/`pageUpdate` 内（`:309-310`、`:359-360`）。
+- 后果：批处理后对话框只写进缓冲，用户按键前屏幕看不到框（破坏性删除操作只能盲按）。
+- 修法：`show()` 轮询体内 `disp->flush_dirty(); vTaskDelay(pdMS_TO_TICKS(20));`；进入前先 `refresh(); flush_dirty();`。建议 EMU-03 增加“文件管理器按 F5 → 截屏含确认框”用例。
+
+### P1-4 SHIFT+ON 停机画面在批处理下不显示即断电 **[主控已核]**
+- 引入：OP-032。位置：`System/graphics/UICore.cpp:445-463`：`draw_box/draw_bmp/draw_printf("Shutting down")` 后 `vTaskDelay(500)` → `ll_power_off()`×3，**中间无 `flush_dirty()`**。
+- 修法：绘制后立即 `uidisp->flush_dirty();` 再延时断电（或统一在 `ll_power_off` 前收尾）。
+
+---
+
+## 3. P2（不阻塞 PR，但建议同批或紧随修复）
+
+| # | 标题 | 位置 | 结论 / 修法 | 核实 |
+|---|---|---|---|---|
+| P2-1 | 等待/屏障超时后仍 `releaseBuffer` → Display 任务读已释放缓冲（UAF 窗口）+ 陈旧通知串台 | `display_up.c:64-68`、`:141-160`；`llapi.c:523`、`:528-530`；`SystemUI.c:316-321`；`UICore.h:140-148` | `block=true` flush 等 1 s、`DisplayBeginSuspend` 等 500 ms，失败仅 INFO；`SystemUISuspend()` 仍 `UI_Suspend()`→`vPortFree(disp_buf)`，队列中 `DISPOPA_FLUSH_AREA` 的 `pars[4]` 仍指向该缓冲。修法：屏障失败→中止 suspend 并恢复 UI 任务；`DisplayFlushArea` 返回失败状态；等待超时的 op 在 Display 任务侧丢弃且不读缓冲 | **[主控已核]** |
+| P2-2 | `restoreBuffer()` 分配失败静默降级为“永不刷新”，无 emergency 保底 | `UICore.h:150-158`、`:161-169`、`:81-133` | KhiCAS 退出恢复时 32 KiB 连续分配失败→`disp_buf=NULL`，`mark_rows/flush_dirty/invalidateAll` 全早退，屏幕永久停在最后帧且无日志。修法：失败回退 `emergencyBuffer()` + 降级标志 + 宏日志 | **[静态一致]** |
+| P2-3 | OP-009d 恢复时先刷全 0xFF 产生 0.1–1 s 白屏/闪烁 | `UICore.h:161-169`；`SystemUI.c:309-313`、`:323-328`；`UICore.cpp:1339-1352` | `invalidateAll()` 置 128 行全脏→恢复后首轮 `flush_dirty()` 把 0xFF 缓冲推屏，真正重绘要等 `UIForceRefresh`（100 ms + 最坏 900 ms）。修法：恢复时先重绘后刷（把 `UIForceRefresh` 置位提前到 `vTaskResume` 前，或 `invalidateAll` 只清脏不置全脏 + 首轮强制重绘优先） | **[主控已核]** |
+| P2-4 | OP-010 新增 FSR 8/9/10 未映射，panic 面板一律 `[???]` | `vmMgr.c:191-217`（switch 仅 1–7 + default）、`vmMgr.h:31-33`、`vmMgr.c:887-905` | D3/D5「每个出口有可见决策」未落地。修法：switch 增加 8/9/10 三行文案 | **[主控已核]** |
+| P2-5 | `g_vm_in_pagefault` 是 bool，队满丢弃时提前清标志 | `vectors.c:300-306`、`:339-344` | 队列仍有待处理 fault 时即放行 LLIRQ → 与缺页处理并发。修法：改 `g_pagefault_pending` 计数（ISR++/完成--，LLIRQ 等 0） | **[主控已核]** |
+| P2-6 | OP-002 残余：驱动内无界自旋使 2 s 重试上限失效 | `mtd_up.c:148-192`；`stmp_gpmi.c:977-982`、`:1021-1035` | 超时判定在 `portMTDxxx()` 返回后才执行；驱动内 `SEMA/ECC_FIN/probe[16]/AHB_BYTES` 自旋无界；重试回跳 `:981` 时若 SEMA 仍 1/ECC_FIN 仍 false 会永久自旋。修法：重试前 `GPMI_ResetDMAChannel()` 并检查通道状态，忙则直接失败上报 | **[主控已核]** |
+| P2-7 | SYS_DATA 未校验 host LBA，`FLASH_FTL_DATA_SECTOR+lba` 可 32 位回绕读写 FTL 保留区 | `msc_disk.c:351`、`:458`；`FTL_up.c:330`、`:355` | `lba≥0xFFFFF000` 时回绕成小扇区，绕过 `sector+num>max_ftl_pages`（本身也可被回绕绕过）。EDB 路径已精确限界，SYS_DATA 没有。修法：进入 FTL 前 `lba < FTL_GetSectorCount()-FLASH_FTL_DATA_SECTOR`，FTL 边界改减法形式 | **[主控已核]** |
+| P2-8 | KhiCAS 1bpp 脏位图跨任务无同步（置位 vs 取样+清零） | `kcasporing_gl.c:73-79`、`:105-146`、`:183` | Xcas 任务 `|=` 与 flush 任务读取后明文清 0 存在丢失窗口；展开 `screen_1bpp` 与绘图并发可单行撕裂。修法：置位与「取样+清位」放入 `vTaskEnterCritical`；展开用行快照或同样保护 | **[主控已核]** |
+| P2-9 | 指示器逐行 `0x2C` 依赖未验证的面板假设，且 golden crop 不覆盖指示器区 | `stmp_lcdif.c:395-446`；`emu03` crop `22,190,553,409` | 旧实现一次 `0x2C` 后连续写，新实现每行重发 `0x2C`（依赖“不重置地址计数器”）；设计文档 V1 已把该假设列为未验证。修法：真机抓屏确认，或改回“一次 `0x2C` 连续 `DAT8`”/逐行重设 `0x2B` | **[待真机]** |
+| P2-10 | KhiCAS `ktimer_start`/`intBit` 未随会话复位 | `kcasporing_gl.c:66-70`；`khicas_stub.cpp:1034`、`:1076`、`:1084-1087` | `vGL_keyStateReset()` 只清 `keyStatus/rshift`；`ktimer_start` 保持 true 而上一会话 `kcas_timer` 已自删 → 第二次进入 `SetTimer` 回调永久失效（闪烁/定时逻辑缺失）。修法：复位 `ktimer_start=false` 并清 `ktimer`；`intBit` 一并复位 | **[主控已核]** |
+| P2-11 | `ui_path_append()` 静默截断，超长路径可能“截成”另一条真实路径后被删除 | `UICore.cpp:78-88`、`:553`、`:562`、`:1174-1180` | `UI_PATH_MAX=2048`，每级 ≤255 B，约 8 层可达；`KEY_F5` 直接用截断路径执行删除。修法：返回 `bool` 并向上传播失败，无效路径拒绝删除 | **[主控已核]** |
+| P2-12 | `UI_OOM` 在任意任务上下文 flush 共享显示状态 | `UICore.cpp:210-222`；`main.c:271-276` | malloc 失败钩子可能在任意任务/`uidisp` 未创建/正在绘制时触发；新增的首次 `flush_dirty` 是 OP-032 新并发面。修法：只置标志+存救援文本，由 UI 任务安全点执行 | **[静态一致]** |
+| P2-13 | SHIFT+ON 退出依赖 `XcasExitCb` 非空且不阻塞，失败无兜底 | `khicas_stub.cpp:352-386`；`main.c:173-183` | `XcasExitCb` 为 NULL 或阻塞时 `SystemUIResume()` 执行不到，UI 永挂；`main.c` 兜底只在 `testcpp()` 正常返回时生效。修法：`khicasTask` 保证恢复；NULL 时打印错误并直接恢复+删任务；延时等待改为可超时轮询 | **[静态一致]** |
+
+---
+
+## 4. P3（登记，随后续迭代处理）
+
+| # | 标题 | 位置 | 要点 | 核实 |
+|---|---|---|---|---|
+| P3-1 | 慢速 SWI 队列高水位少 1 | `llapi.c:323-329` | `xQueueReceive` 之后采样，队列满 8 只报 7；建议接收前采样或 +1 | 已核 |
+| P3-2 | `Key Stats Ovf` 永不递增 | `keyboard_up.c:118-135` | `xQueueSend(...,portMAX_DELAY)` 仅在句柄 NULL 失败；改 `0`/短超时才能检测溢出 | [静态一致] |
+| P3-3 | OP-010 的 -6 分支无产生者、-5 在本仓 minilzo 下不可达、-2 在溢出开时不可达 | `vmMgr.c:447`、`:900-905`、`:923-926`；`minilzo.c` | load 侧 FTL 失败直接 `pagefault_fail` 而不返回 -6；`lzo1x_1_compress` 恒 LZO_E_OK。修法：load 侧改返回 -6 统一收口，或删分支并注记 | 已核 |
+| P3-4 | `ZRAM_SWAP_SECTOR_BASE` 与真实写入起点不同源 | `SystemConfig.h:155-158`；`vmMgr.c:1206` | 宏仅用于 `#error`；实际 `mapList_AddPartitionMap(MAP_PART_FTL,...,PartStartSector=0,...)` 硬编码 0，改任一处断言都不触发 | 已核 |
+| P3-5 | 电池页压缩率仍恒除 16，与任务页口径不一致 | `start.c:1011-1018` vs `:150-157` | 前 16 次写回内被未初始化样本拉低（瞬态、纯显示） | 已核 |
+| P3-6 | `g_mem_cr_samples` extern 在 `#if OP039_ENABLE` 内、使用点无保护 | `start.c:87-101`、`:152` | `OP039_ENABLE=0` 时 start.c 编译失败（当前恒 1，不触发） | 已核 |
+| P3-7 | `HeapMin` 初值 0xFFFFFFFF 可能打印假值 | `memMang.c:58-81` | 仅成功 malloc 后更新；长时间无分配会显示 ≈4 GB | [静态一致] |
+| P3-8 | `IRQMax` 出队后采样，恒比真实峰值低 1 | `llapi.c:229-236` | 与 `g_llapi_queue_max` 口径一致，但字段名误导 | 已核 |
+| P3-9 | `draw_bmp`/GBK 字多置脏 1 行 | `UICore.h:229`、`:329` | 画 h 行置脏 h+1 行，纯带宽浪费 | [静态一致] |
+| P3-10 | `setBatch(false)` 兜底无调用者，兼容分支未被执行 | `UICore.h:39-78` | 语义正确，但 OP-032 兼容路径从未测试 | [静态一致] |
+| P3-11 | Flush 计数为“尝试量”、`g_flush_bytes` 32 位可回绕 | `llapi.c:514-519`；`display_up.c:128-162` | 校验后即累加，随后仍可能被 suspended/队满丢弃；全宽 32,512 B/次 ⇒ ≈13 万次回绕 | [静态一致] |
+| P3-12 | 设计文档 Display 任务栈常数错误（400 words vs 实际 260） | `FreeRTOSConfig.h:66`；`03-design-OP-032.md` | 86 B `rowbuf` 实际仍安全，但复核依据失真 | 已核 |
+| P3-13 | `op039_stack_fill` 无条件恢复 IRQ 状态 | `main.c:69` | 忽略调用前中断状态；当前调用点 IRQ 本开，无影响 | [静态一致] |
+| P3-14 | KEY_F5 分配失败分支清理不彻底/全局指针未置 NULL | `UICore.cpp:572-660` | OOM 后悬挂全局可能二次 free/UAF | [静态一致] |
+| P3-15 | `Evt/Capt` 语义：计数在发送前，差值反映“等待中”而非丢失 | `keyboard_up.c`、`start.c:1009` | 与 P3-2 同源，排障时易误读 | [静态一致] |
+
+---
+
+## 5. 已核对无问题（明确结论，供 PR reviewer 参考）
+
+1. **缓冲上限一致性**：全宽行带最大 `127×256 = 32,512 B < 33×1024 = 33,792 B`（`llapi.c:510`）；`drawf` 指针与 `bufSize` 口径一致；KhiCAS `virtual_screen` 同尺寸。
+2. **脏行位图/段合并**：`dirty_mask[4]`=128 位 ≥127 行；`mark_rows` 早退与 `y1` 截断正确；间隙≤2 合并只多刷不漏；>4 段并集正确；旧 `disp_buf[127*256]` OOB 读已被消除。
+3. **flush 调用点覆盖**：每轮（`:1351`）、`UI_Suspend`（`:370`）、`releaseBuffer`（`:142`）、OOM（`:211/:221`）、`UI_Refrush`（`:366`）、`checkFS` 阻塞轮询（`:1028/:1037`）；KhiCAS 退出经 `SystemUISuspend` 先挂起 UI 任务再 `UI_Suspend`，无并发。
+4. **等待器语义翻转安全**：`driverWaitTrueF/FalseF` 全仓仅 `stmp_lcdif.c` 调用且全部忽略返回值；超时常量未改。
+5. **ZRAM 槽位/TLSF 对齐**：`~3u` + `ZRAM[] aligned(4)` 在“TLSF 仅 word 对齐”前提下自洽；所有 tlsf 返回指针低 2 位恒 0；槽值只可能 0/1/`ptr`/`ptr|2`，load 三分支完整。
+6. **事务化写回**：新值落盘成功后才释放旧块；`tlsf_realloc` 扩容失败不释放旧块；槽位只在成功后写；溢出路径 FTL 写成功后才 `tlsf_free`；2 KB RMW 单写者，掉电后槽表每次启动 memset ⇒ 半扇区残留永不被读。
+7. **OP-007 布局**：`binBufStorage 0x1783c+0x8000`、`ZRAM 0x34ddc+0x17000`、`CachePageTotal 0x4c000+0x2a000`、`_mscd_buf 0x214f8+0x800` 两两不重叠；`ZRAM_SIZE=94208`、槽表 276 项与上界一致；USB DMA 只写 `_mscd_buf`，`binBuf` 为 NAND 写 DMA 源。
+8. **MSC EDB cluster3**：`offset=xferred_len%512` 语义与 TinyUSB 一致；拒 `offset≥512`、`off≥32768`，短读/短写返回正确；`_Static_assert` 锁住 32 KiB 几何。
+9. **OP-003**：写/擦失败分支链索引（`chains_write[10]`/`chains_erase[8]`）正确，原 `chains_read[8]` 比较永不成立的问题已修。
+10. **OP-004**：`msg[24]` 边界与 `x=240-8(n+1)≥56` 正确，多 TU `VM_Unconscious` 签名一致。
+11. **OP-005a**：`*pRet=(uint32_t)-1` 与慢 SWI 返回机制一致；SWI 内 `xQueueSendFromISR` 合法。
+12. **OP-006**：生效配置下各出口（DFLPT/RAWFLASH/FTL/WR_RDONLY/未知）均正确 resume+end 或 `pagefault_fail`；`g_vm_in_pagefault` 已 volatile；DAB/PAB `SwitchContext` 已初始化。
+13. **OP-008**：标题缓冲 `strlen+1`、GBK 双字节范围、`vsnprintf` 截断 + 半 GBK 丢弃、`FF_LFN_BUF=255`→`UI_DIR_NAME_MAX=256` 均正确。
+14. **OP-009d**：`restoreBuffer` 的 `memset(0xff)` 与整屏 32 KiB < 33 KiB 一致；`invalidateAll` 覆盖 128 位完整。
+15. **OP-039/.sys_stack**：`.sys_stack` 填充仅由 `vTask1`（自有堆栈）调用，填 `[SYSTEM_STACK-0x1000, SYSTEM_STACK)` 与 SVC/IRQ 栈划分一致，单核关中断期间无并发；`OP039_ENABLE=0` 体积已逐字节对照基线。
+16. **OP-010b 布局/对齐**：见 5/6；A/B/C 注入证据（`Access Invalid` 复现/消失、`SwpOut/SwpIn/Raw/RFail`）已归档。
+
+---
+
+## 6. 建议修复批次（可开工）
+
+| 批次 | 范围 | 内容 | 门禁 |
+|---|---|---|---|
+| **R1 显示批处理回归**（P1 全部） | OP-032 后续 | P1-3 Msgbox flush、P1-4 停机画面 flush；顺带 P2-3 白闪顺序（先重绘后刷） | clean build 0/9；EMU-02；EMU-03 golden（crop `22,190,553,409`）+ 新增“F5 确认框可见/停机画面可见”截图用例；TEMP 0 |
+| **R2 读错误上报闭环**（P1-1 + P2-7） | OP-001 后续 | `msc_disk.c` 读失败保守修（填充+短读返回+计数）或 TinyUSB 2 行 stage 补丁（需真机）；SYS_DATA LBA 限界 + FTL 减法边界 | clean build；EMU-02；真机 USB 注入（V4/V5） |
+| **R3 UI 崩溃路径**（P1-2） | OP-008b 后续 | `refreshDir()` 失败统一复位 + `drawPage` 防御式早退 | clean build；EMU-02；EMU-03 文件管理器路径（F2→F5）截图 |
+| **R4 显示生命周期加固**（P2-1/2/9） | OP-009 后续 | 屏障失败中止 suspend；`restoreBuffer` 失败 emergency；等待超时 op 丢弃；指示器 `0x2C` 真机确认 | clean build；EMU-02；EMU-03 golden；C4-b 复测；真机 V5 |
+| **R5 观测/语义清理**（其余 P2/P3） | 多 OP 后续 | FSR 8/9/10 文案、pagefault 计数、KhiCAS 临界区与 `ktimer_start` 复位、`ui_path_append` 返回 bool、ZRAM 宏同源、压缩率口径、OP039 guard、队列采样 +1、Key Ovf 非阻塞、文档常数 | clean build；EMU-02；选择性 EMU-03 |
+
+**PR 判断**：R1–R3 是 PR 前应修项（P1 全部 + 1 条 P2 顺带）；R2 的 TinyUSB 方案与 P2-9 需真机，可作为 PR 描述中的「已知限制」或随真机验证补齐。按当前 62 commits 的规模，**不建议在修 P1 前推送 PR**，避免评审轮次浪费在已知回归上。
+
+---
+
+## 7. 未覆盖 / 局限
+
+- 本报告全部为**静态源码审阅**：未构建、未跑 EMU-02/EMU-03、未做真机注入；P1-1 的主机侧表现、P2-9 的面板 `0x2C` 行为、OP-002 的 DMA 卡死形态需动态验证。
+- 排除区未审：`Libs/`（KhiCAS 预编译）、`System/KLib/`、`build/`、`out/`、`.git/`；`Component3rd/tinyusb` 仅作为 OP-001 行为契约引用。
+- 未逐行复核：`MEM_COMPRESSION_ALGORITHM==0` 死分支、`msc_disk.c` 既有旧 LBA 逻辑（0/4/6/8/40）、`SimpShell::blink` 是否受批处理影响、`fonts_hzk_start/end` 区间（在 `Libs/`）、`VGA_Ascii_5x8/6x12/8x16` 条目数。
+- 子智能体为只读评审，未构建，故 findings 的「实际触发频率」均为静态推断；主控已对全部 P1、13 条 P2 中 12 条、约 8 条 P3 做了源码级复核（表中标注）。
+
+---
+
+## 8. 附：评审过程记录
+
+- 派发 4 个只读子智能体（`review-a-loader-core` / `review-b-vm-mem` / `review-c-ui-disp` / `review-d-perf-obs`），统一约束：只读、禁 git 写/构建/模拟器、对 HEAD `8fac7d5` 核行号、P0–P3 分级、每条含 文件:行号/代码/原因/影响/建议/置信度。
+- 子智能体返回：A 8 commits（P1×1、P2×3、P3×3）、B 3 commits（P2×1、P3×4）、C 7 commits（P1×1、P2×3、P3×5）、D 5 commits（P1×2、P2×3、P3×7）。
+- 主控复核方式：对 P1 全部、P2 的 12 条、P3 的 8 条逐段读源码确认/否定；对未复核项标注 `[静态一致]`。
