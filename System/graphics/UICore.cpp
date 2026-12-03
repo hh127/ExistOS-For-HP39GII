@@ -374,6 +374,7 @@ void UI_Suspend() {
 void UI_Resume() {
     uidisp->restoreBuffer();
     uidisp->invalidateAll(); /* OP-009d: full repaint after resume */
+    UIForceRefresh = true; /* OP-009f: repaint before the first flush (no blank frame) */
 }
 
 void refreshIndicator() {
@@ -449,6 +450,7 @@ void keyMsg(uint32_t key, int state) {
                 uidisp->draw_printf(128 - 14 * 6 / 2, 74, 12, 0, 255, "Shutting down");
 
                 printf("Trig Power Off\n");
+                uidisp->flush_dirty(); /* OP-009f: show the shutdown frame before power off */
 
                 if (curPage == 2) {
                     f_closedir(&fileManagerDir);
@@ -549,6 +551,7 @@ void keyMsg(uint32_t key, int state) {
                     if (msgbox->show()) {
                         msgbox->setText("Please wait...");
                         drawPage(curPage);
+                        uidisp->flush_dirty(); /* OP-009f: show progress frame */
 
                         ui_path_append(pathNow, UI_PATH_MAX, dirItemNames[(*pageNow - 1) * 5 + *selectedItem - 1]);
 
@@ -1338,15 +1341,14 @@ void UI_keyScanner(void *_) {
         cnt++;
         if (cnt % 45 == 0) {
             pageUpdate();
+        }
 
-            if (UIForceRefresh) {
-                mainw->refreshWindow();
-                drawPage(curPage);
-                UIForceRefresh = false;
-                
-                // 在界面刷新时保存配置
-                config_save();
-            }
+        if (UIForceRefresh) {
+            /* OP-009f: repaint before flushing so resume never pushes a blank frame */
+            mainw->refreshWindow();
+            drawPage(curPage);
+            UIForceRefresh = false;
+            config_save(); /* config is saved once per forced refresh */
         }
         uidisp->flush_dirty();
     }

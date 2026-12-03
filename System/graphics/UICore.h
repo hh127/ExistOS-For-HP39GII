@@ -713,7 +713,11 @@ public:
         uint32_t keyVal = 0;
         uint32_t press = 0;
         vTaskDelay(20);
+        /* OP-009f: batch mode defers drawing; flush once so the dialog is visible
+           while this modal loop blocks the UI task. */
+        disp->flush_dirty();
         do {
+            vTaskDelay(pdMS_TO_TICKS(20));
             key = ll_vm_check_key();
             press = key >> 16;
             keyVal = key & 0xFFFF;
