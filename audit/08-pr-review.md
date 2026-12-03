@@ -142,3 +142,9 @@
 - 派发 4 个只读子智能体（`review-a-loader-core` / `review-b-vm-mem` / `review-c-ui-disp` / `review-d-perf-obs`），统一约束：只读、禁 git 写/构建/模拟器、对 HEAD `8fac7d5` 核行号、P0–P3 分级、每条含 文件:行号/代码/原因/影响/建议/置信度。
 - 子智能体返回：A 8 commits（P1×1、P2×3、P3×3）、B 3 commits（P2×1、P3×4）、C 7 commits（P1×1、P2×3、P3×5）、D 5 commits（P1×2、P2×3、P3×7）。
 - 主控复核方式：对 P1 全部、P2 的 12 条、P3 的 8 条逐段读源码确认/否定；对未复核项标注 `[静态一致]`。
+
+## 9. 评审后修正（2026-12-04，R1 实施后回填）
+
+- **P1-3（确认框不可见）**：确认成立并已修复。A/B：`out/emu03/runs/op009f-dialog/shot-255.png` 可见 “Delete File / Press ENTER to confirm.”；关闭修复的 `op009f-dialog-nofix/shot-255.png` 与 `shot-225.png`（文件管理器）完全相同、无对话框（sha256 `af47adbb…`）。修法与证据见 `03-design-OP-009f.md`。
+- **P1-4（停机画面）降级为防御性硬化**：A/B 两版截图 **逐字节相同**（`op009f-shutdown/shot-214.png` 与 `op009f-shutdown-nofix/shot-214.png`，sha256 `a8f64156…`）⇒ EMU 下该缺陷不可复现：`keyMsg` 返回后 `UI_keyScanner` 轮末的 `flush_dirty()` 仍在模拟掉电生效前执行。真实硬件掉电即时性不同，故保留显式 flush 作为时序确定性硬化，不列为 P1。
+- **P2-3（OP-009d 白闪）**：修复改为「`UI_Resume` 置 `UIForceRefresh`，UI 主循环把强制重绘移到 `flush_dirty()` 之前」；白闪窗口 ≤20–40 ms，EMU 截图无法直接取证，以代码顺序与 C4-b 恢复帧 0.0015（=OP-009d 基线）无回归说明，真机待验。
