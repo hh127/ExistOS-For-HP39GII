@@ -1,4 +1,4 @@
-/*
+﻿/*
  * The MIT License (MIT)
  *
  * Copyright (c) 2019 Ha Thach (tinyusb.org)
@@ -348,6 +348,13 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset, void *buff
             memcpy(buffer, addr, bufsize);*/
             
             #ifndef RAW_FLASH_ACCESS
+            /* P2-7: bound the LBA before adding the FTL data base. */
+            {
+                int ftl_sectors = FTL_GetSectorCount();
+                if ((ftl_sectors <= FLASH_FTL_DATA_SECTOR) ||
+                    ((uint32_t)lba >= (uint32_t)(ftl_sectors - FLASH_FTL_DATA_SECTOR)))
+                    return -1;
+            }
             if (FTL_ReadSector(FLASH_FTL_DATA_SECTOR + lba, 1, buffer) != 0)
                 return -1;
             #else
@@ -455,6 +462,13 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *
             //MTD_WritePhyPage(lba, buffer);
             
             #ifndef RAW_FLASH_ACCESS
+            /* P2-7: bound the LBA before adding the FTL data base. */
+            {
+                int ftl_sectors = FTL_GetSectorCount();
+                if ((ftl_sectors <= FLASH_FTL_DATA_SECTOR) ||
+                    ((uint32_t)lba >= (uint32_t)(ftl_sectors - FLASH_FTL_DATA_SECTOR)))
+                    return -1;
+            }
             if (FTL_WriteSector(FLASH_FTL_DATA_SECTOR + lba, 1, buffer) != 0)
                 return -1;
             #else

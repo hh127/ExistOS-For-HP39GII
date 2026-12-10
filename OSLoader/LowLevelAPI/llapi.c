@@ -1,4 +1,4 @@
-
+﻿
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "semphr.h"
@@ -35,7 +35,7 @@ bool vm_enable_irq = false;
 bool vm_in_exception = false;
 bool vm_key_input_enable = false;
 bool vm_serial_enable = false;
-volatile bool g_vm_in_pagefault = false;
+volatile uint32_t g_pagefault_pending = 0;  /* P2-5: queued faults; 0 means the VM is free */
 
 
 TimerHandle_t vm_timer = NULL;
@@ -228,7 +228,8 @@ void LLIRQ_task(void *pvParameters) {
         while (xQueueReceive(LLIRQ_Queue, &curIRQ, portMAX_DELAY) == pdTRUE) {
 #if OP039_ENABLE
             {
-                UBaseType_t qdepth = uxQueueMessagesWaiting(LLIRQ_Queue);
+                /* P3-8: sample depth including the entry just dequeued. */
+                UBaseType_t qdepth = uxQueueMessagesWaiting(LLIRQ_Queue) + 1;
                 if (qdepth > g_llirq_max_depth) {
                     g_llirq_max_depth = qdepth;
                 }
@@ -257,7 +258,7 @@ void LLIRQ_task(void *pvParameters) {
             do{
                 vTaskDelay(2);
             }while(
-                (g_vm_in_pagefault) ||
+                (g_pagefault_pending != 0) ||
                 (vm_enable_irq == false) ||
                 vm_in_exception /*||
                 (eTaskStateGet(vm_sys) != eReady)*/
@@ -322,8 +323,9 @@ void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
     for (;;) {
         while (xQueueReceive(LLAPI_Queue, &currentCall, portMAX_DELAY) == pdTRUE) {
             g_llapi_fin = false;
-            /* OP-005a: sample remaining queue depth at dequeue time. */
-            UBaseType_t queue_used = uxQueueMessagesWaiting(LLAPI_Queue);
+            /* OP-005a: sample remaining queue depth at dequeue time.
+               P3-1: the dequeued entry still counts towards this burst's high water. */
+            UBaseType_t queue_used = uxQueueMessagesWaiting(LLAPI_Queue) + 1;
             if (queue_used > g_llapi_queue_max) {
                 g_llapi_queue_max = queue_used;
             }

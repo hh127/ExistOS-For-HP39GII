@@ -1,4 +1,4 @@
-
+﻿
 
 #include "SystemConfig.h"
 //#include "ff.h"
@@ -150,7 +150,7 @@ volatile uint32_t g_zram_realloc_fail_cnt = 0; /* tlsf_realloc 失败次数（�
 volatile uint32_t g_zram_peak_used = 0;        /* TLSF 池已用字节峰值 */
 uint32_t g_mem_cr_samples = 0;                 /* 有效压缩率样本数（饱和 16），供 start.c 均值修正 */
 
-extern volatile bool g_vm_in_pagefault;
+extern volatile uint32_t g_pagefault_pending;
 extern volatile uint32_t g_pagefault_drop_cnt;
 
 //tlsf_t tlsf_pool;
@@ -210,7 +210,17 @@ static void taskAccessFaultAddr(pageFaultInfo_t *info, char *res) {
         break;
     case FSR_SWAP_NOTENABLE:
         VM_Unconscious(info->FaultTask, "[SWAP NOT ENABLE]", info->FaultMemAddr);
-        break;    
+        break;
+    /* P2-4: OP-010 added FSR 8/9/10 but the message switch ignored them. */
+    case FSR_ZRAM_OVERFLOW_FAIL:
+        VM_Unconscious(info->FaultTask, "[ZRAM OVERFLOW FAIL]", info->FaultMemAddr);
+        break;
+    case FSR_LZO_FAIL:
+        VM_Unconscious(info->FaultTask, "[LZO COMPRESS FAIL]", info->FaultMemAddr);
+        break;
+    case FSR_SWAP_IO_ERR:
+        VM_Unconscious(info->FaultTask, "[SWAP IO ERROR]", info->FaultMemAddr);
+        break;
     default:
         VM_Unconscious(info->FaultTask, "[???]", info->FaultMemAddr);
         break;
@@ -218,16 +228,19 @@ static void taskAccessFaultAddr(pageFaultInfo_t *info, char *res) {
     // cdmp_dump_layout();
 }
 
-/* OP-006: single exit point for the page-fault critical section. */
+/* OP-006: single exit point for the page-fault critical section.
+   P2-5: a bool cannot describe several queued faults; count them instead. */
 static inline void pagefault_end(void) {
-    g_vm_in_pagefault = false;
+    if (g_pagefault_pending > 0) {
+        g_pagefault_pending--;
+    }
 }
 
 /* OP-006: unrecoverable fault -> count it, panic, then release the IRQ path. */
 static inline void pagefault_fail(pageFaultInfo_t *info, char *res) {
     g_pagefault_panic_cnt++;
     taskAccessFaultAddr(info, res);
-    g_vm_in_pagefault = false;
+    pagefault_end();
 }
 
 extern volatile uint32_t swapping;

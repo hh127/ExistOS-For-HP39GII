@@ -1,4 +1,4 @@
-
+﻿
 #include "FreeRTOS.h"
 #include "task.h"
 
@@ -62,11 +62,15 @@ uint32_t g_kc_shift_seen;
    stale SHIFT latch cannot invert the first SHIFT press of the next session. */
 extern char keyStatus;
 extern int rshift;
+extern int intBit;
 
 void vGL_keyStateReset(void)
 {
     keyStatus = 0;
     rshift = 0;
+    /* P2-10: do not leave the previous session's indicator bits on screen. */
+    intBit = 0;
+    ll_disp_set_indicator(intBit, -1);
 }
 
 /* OP-032: dirty row bitmap for the 1bpp path (127 rows -> 16 B). */
@@ -75,13 +79,18 @@ static inline void vGL_mark_row(int y) {
   if ((y < 0) || (y >= VIR_LCD_PIX_H)) {
     return;
   }
+  /* P2-8: share the bitmap with the flush task through a critical section. */
+  taskENTER_CRITICAL();
   vs_dirty[y >> 5] |= (1u << (y & 31));
+  taskEXIT_CRITICAL();
 }
 
 static inline void vGL_mark_all(void) {
+  taskENTER_CRITICAL();
   for (int i = 0; i < 4; i++) {
     vs_dirty[i] = 0xFFFFFFFFu;
   }
+  taskEXIT_CRITICAL();
 }
 
 /* Expand one 1bpp row into a 256-byte 8bpp row. */
@@ -105,18 +114,27 @@ static void vGL_expand_row(int r, char *dst) {
 void vGL_FlushVScreen()
 {
   if (khicas_1bpp){
-    if ((vs_dirty[0] | vs_dirty[1] | vs_dirty[2] | vs_dirty[3]) == 0) {
+    /* P2-8: snapshot and clear atomically; rows marked while we flush stay
+       dirty for the next pass instead of being silently lost. */
+    uint32_t dirty[4];
+    taskENTER_CRITICAL();
+    for (int i = 0; i < 4; i++) {
+      dirty[i] = vs_dirty[i];
+      vs_dirty[i] = 0;
+    }
+    taskEXIT_CRITICAL();
+    if ((dirty[0] | dirty[1] | dirty[2] | dirty[3]) == 0) {
       return;
     }
     int y = 0;
     while (y < VIR_LCD_PIX_H) {
-      if (!(vs_dirty[y >> 5] & (1u << (y & 31)))) {
+      if (!(dirty[y >> 5] & (1u << (y & 31)))) {
         y++;
         continue;
       }
       int s = y, e = y, gap = 0, yy = y + 1;
       while (yy < VIR_LCD_PIX_H) {
-        if (vs_dirty[yy >> 5] & (1u << (yy & 31))) {
+        if (dirty[yy >> 5] & (1u << (yy & 31))) {
           e = yy;
           gap = 0;
         } else {
@@ -139,9 +157,6 @@ void vGL_FlushVScreen()
         }
       }
       y = e + 1;
-    }
-    for (int i = 0; i < 4; i++) {
-      vs_dirty[i] = 0;
     }
     return;
   }

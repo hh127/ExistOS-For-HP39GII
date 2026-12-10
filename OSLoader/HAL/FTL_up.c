@@ -1,4 +1,4 @@
-#include "FTL_up.h"
+﻿#include "FTL_up.h"
 #include "../debug.h"
 #include "mtd_up.h"
 
@@ -327,7 +327,8 @@ int FTL_ReadSector(uint32_t sector, uint32_t num, uint8_t *buf) {
         return -1;
     }
 
-    if (sector + num > max_ftl_pages) {
+    /* P2-7: overflow-safe range check (sector + num can wrap). */
+    if ((sector > max_ftl_pages) || (num > max_ftl_pages - sector)) {
         INFO("sector + num > max_ftl_pages, %ld, %ld, %ld\n", sector, num, max_ftl_pages);
         return -1;
     }
@@ -352,7 +353,8 @@ int FTL_WriteSector(uint32_t sector, uint32_t num, uint8_t *buf) {
         return -1;
     }
 
-    if (sector + num > max_ftl_pages) {
+    /* P2-7: overflow-safe range check (sector + num can wrap). */
+    if ((sector > max_ftl_pages) || (num > max_ftl_pages - sector)) {
         return -1;
     }
 

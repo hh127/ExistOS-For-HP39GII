@@ -1,4 +1,4 @@
-
+﻿
 #include "sys_llapi.h"
 
 #include <stdio.h>
@@ -1073,6 +1073,8 @@ void kcas_timer(void *arg)
         {
             for(int i = 0; i < 6; i++)
                 KillTimer(i);
+            /* P2-10: allow the next session to recreate the timer task. */
+            ktimer_start = false;
             vTaskDelete(NULL);
         }
 

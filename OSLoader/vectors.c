@@ -1,4 +1,4 @@
-
+﻿
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "task.h"
@@ -50,7 +50,7 @@ unsigned int faultAddress;
 volatile unsigned int insAddress;
 unsigned int FSR;
 volatile uint32_t swapping = 0;
-extern volatile bool g_vm_in_pagefault;
+extern volatile uint32_t g_pagefault_pending;
 extern volatile uint32_t g_pagefault_drop_cnt;
 extern TaskHandle_t upSystem;
 extern uint32_t savedBy;
@@ -298,11 +298,12 @@ void volatile arm_do_dab(uint32_t *context) {
     FAULT_INFO("TASK [%s] DAB. AT:%08x access %08x, FSR:%08x\n", pcTaskGetName(NULL), context[15 + 2], faultAddress, FSR);
 
     BaseType_t SwitchContext = pdFALSE;
-    g_vm_in_pagefault = true;
+    /* P2-5: pending counts the faults that are queued or in service. */
+    g_pagefault_pending++;
     if (xQueueSendFromISR(PageFaultQueue, &FaultInfo, &SwitchContext) != pdTRUE) {
         /* OP-006: a dropped fault must never leave the virtual IRQ path waiting forever. */
         g_pagefault_drop_cnt++;
-        g_vm_in_pagefault = false;
+        g_pagefault_pending--;
     }
 
     if (SwitchContext) {
@@ -336,11 +337,12 @@ void volatile arm_do_pab(uint32_t *context) {
     // printf("\n");
     // printf("TASK [%s] PAB Sent\n", pcTaskGetName(NULL) );
     // vTaskSuspend(FaultInfo.FaultTask);
-    g_vm_in_pagefault = true;
+    /* P2-5: pending counts the faults that are queued or in service. */
+    g_pagefault_pending++;
     if (xQueueSendFromISR(PageFaultQueue, &FaultInfo, &SwitchContext) != pdTRUE) {
         /* OP-006: a dropped fault must never leave the virtual IRQ path waiting forever. */
         g_pagefault_drop_cnt++;
-        g_vm_in_pagefault = false;
+        g_pagefault_pending--;
     }
     if (SwitchContext) {
         vTaskSwitchContext();
