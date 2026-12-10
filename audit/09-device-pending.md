@@ -1,0 +1,69 @@
+# 真机 / EMU 未完成验证项汇总（device-pending）
+
+> 用途：把分散在各设计文档 §7、`08-pr-review.md` 与 `TASKS.md`「待验证项」里的**非离线可闭环**项集中登记，作为无真机阶段的交付清单。每项在拿到真机（或补做 EMU 专项）后按「验证方法」取证，再回填对应设计文档并勾掉本表。
+>
+> 更新：2026-12-11（R3 合并后）。来源行号对应当前 `build-125-opt` @ `2b07711`。
+
+## 0. 当前阻塞概览
+
+| 类别 | 数量 | 说明 |
+|---|---|---|
+| 必须真机 | 27 | USB MSC/NAND 注入/面板时序/真机时序类 |
+| EMU 可补做 | 8 | EMU-03 V2/V4/V5、C4-b 8 循环、C5/C6 注入等 |
+| 仅需用户决策 | 1 | OP-029（见 `02-summary.md` 候选） |
+| 已被后续修复覆盖 | 3 | P1-3、P1-4（降级防御性）、P2-3 已修，见 `03-design-OP-009f.md` |
+
+## 1. 必须真机
+
+| 编号 | 项 | 验证方法 | 来源 |
+|---|---|---|---|
+| D-01 | OP-001 USB MSC 枚举与 INQUIRY 字段（vendor/product/rev）、LBA40 命令通道往返、cluster3 RAW 读语义（6 项） | 真机 USB 接主机，抓 MSC 枚举与 SCSI 命令 | `03-design-OP-001.md` §9 |
+| D-02 | OP-002 真机 NAND 超时/坏块注入（当前仅软件 TEMP 注入） | 真机注入硬件故障/坏块场景，确认 2 s 上限与失败上报 | `TASKS.md:240` |
+| D-03 | OP-003 真机 psense 失败注入，确认写/擦错误链命中且返回失败 | 真机 psense 注入脚本 | `TASKS.md:241` |
+| D-04 | OP-004 panic 面板人工触发（UND/DAB/VM OOM），确认原因串显示 | 真机触发异常 | `TASKS.md:242` |
+| D-05 | OP-005a 队满注入可复现脚本 + 队满失败分支运行时行为 | 真机/EMU 队满注入 | `TASKS.md:243` |
+| D-06 | OP-006 V1 `reload_DFLPT_seg()==2` 真实触发频率与 DFLPT 命中场景 | 真机长时间擦写 | `TASKS.md:244` |
+| D-07 | OP-006 V5 `VM_Unconscious` 是否返回 | 真机 fault storm | `TASKS.md:244` |
+| D-08 | OP-008 V4 `filesCount` 上限与 +1 B/项内存增量；V5 `fonts_hzk` 实际长度；V6 GBK 往返一致性；V7 `getSuffix` 下标；V8 EMU-03 136 px 差异来源 | 真机长名/深层路径边界用例 | `TASKS.md:245` |
+| D-09 | OP-009c C4-b 8 循环（单循环只验证进入） | 真机/EMU 长时序按键脚本 | `TASKS.md:246` |
+| D-10 | OP-009f V-a 真实掉电时序下停机画面可见；V-b 恢复白闪消除；V-c 对话框期间功耗 | 真机抓屏/功耗计 | `03-design-OP-009f.md` §7 |
+| D-11 | OP-009g V-a 插拔 SD/删除正在浏览目录后 UI 不挂；V-b 失败后恢复列表；V-c 频繁失败观感 | 真机文件管理器操作 | `03-design-OP-009g.md` §7 |
+| D-12 | R2（P1-1）读错误上报闭环：TinyUSB 2 行 stage 补丁或保守修 | 真机 USB 读失败注入（V4/V5） | `08-pr-review.md` §6 R2 |
+| D-13 | P2-7 SYS_DATA LBA 限界 + FTL 减法边界（静态修可先做，真机确认回绕不可达） | 真机 SCSI 越界 LBA | `08-pr-review.md` P2-7 |
+| D-14 | P2-6 OP-002 残余：驱动内无界自旋使 2 s 上限失效 | 真机 NAND 忙/坏块 | `08-pr-review.md` P2-6 |
+| D-15 | P2-9 指示器逐行 `0x2C` 面板假设（golden crop 不覆盖指示器区） | 真机抓屏对比整屏 | `08-pr-review.md` P2-9 |
+| D-16 | R4 P2-1 屏障失败中止 suspend 的真机时序验证 | 真机挂起/恢复压力 | `08-pr-review.md` §6 R4 |
+| D-17 | R4 P2-2 `restoreBuffer` 失败 emergency 保底的真机内存压力验证 | 真机 KhiCAS 反复进出 | `08-pr-review.md` §6 R4 |
+| D-18 | R5 P2-3 KhiCAS `ktimer_start`/`intBit` 复位后二次进入闪烁/定时逻辑 | 真机二次进入 KhiCAS | `08-pr-review.md` P2-10 |
+| D-19 | R5 P2-11 `ui_path_append` 超长路径截断（约 8 层可达） | 真机深层目录删除用例 | `08-pr-review.md` P2-11 |
+| D-20 | R5 P2-12 `UI_OOM` 上下文安全点 | 真机内存压测 | `08-pr-review.md` P2-12 |
+| D-21 | R5 P2-13 SHIFT+ON 退出兜底 | 真机 KhiCAS 退出异常 | `08-pr-review.md` P2-13 |
+| D-22 | R5 P2-5 `g_pagefault_pending` 计数化后的并发验证 | 真机长时间 fault storm | `08-pr-review.md` P2-5 |
+| D-23 | R5 P2-8 KhiCAS 1bpp 脏位图临界区 | 真机 KhiCAS 绘图与 flush 并发 | `08-pr-review.md` P2-8 |
+| D-24 | OP-016 SimpShell 退格闪烁（见 02-summary 候选） | 真机 Shell 退格 | `TASKS.md` 待办 |
+| D-25 | OP-017 键盘多键/长按矩阵（见 02-summary 候选） | 真机按键矩阵 | `02-summary.md` |
+| D-26 | OP-021/OP-022/OP-030 数据完整性与电源（见 02-summary 候选） | 真机断电/电池 | `02-summary.md` |
+| D-27 | OP-020 KhiCAS 桩缺陷闭环（静态修可先做，结局需真机 KhiCAS） | 真机 KhiCAS 交互 | `02-summary.md` |
+
+## 2. EMU 可补做（无需真机）
+
+| 编号 | 项 | 方法 | 备注 |
+|---|---|---|---|
+| E-01 | EMU-03 V2（按键注入稳定性，ENTER 600 ms 仍非 100%） | 加长按住/多次注入 | `06-emu03-graphics-keys.md` |
+| E-02 | EMU-03 V4（长时序/多窗口截图用例） | 扩展 `emu03.py` 调度 | 同上 |
+| E-03 | EMU-03 V5（golden 集扩容到 260 s / KhiCAS 帧） | `--update-golden` 需单独评审后使用 | 同上 |
+| E-04 | C5 异步回退 + 缓冲中毒注入 | TEMP 注入 + EMU-03 | `03-design-OP-009-C4C6.md` §14 |
+| E-05 | C6 跳过 barrier 注入 | 同上 | 同上 |
+| E-06 | C4-b 8 循环（受 300 s 上限/丢键限制） | 分片运行或提高 `--seconds` | `TASKS.md:246` |
+| E-07 | R4 P2-1 注入等待超时（`DisplayFlushArea` 返回失败） | TEMP 强制超时 + EMU-02/03 | R4 实施时 |
+| E-08 | R4 P2-2 注入分配失败（`restoreBuffer` OOM） | TEMP 注入 + EMU-03 | R4 实施时 |
+
+## 3. 仅需用户决策
+
+- **OP-029**：见 `02-summary.md` 候选清单，需用户选择是否纳入；纳入后再出设计文档。
+
+## 4. 使用约定
+
+- 每完成一项：在对应设计文档 §7 勾掉/补证据，再更新本表计数（§0）。
+- 真机证据要求：抓屏/串口日志/功耗读数至少其一，全部落到 `out/`（仓外）；文档只引用路径与结论。
+- 本表不重复 `TASKS.md` 的看板细节；两处冲突时以设计文档 §7 与实测日志为准。
