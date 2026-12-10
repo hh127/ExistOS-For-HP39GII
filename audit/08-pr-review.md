@@ -122,9 +122,9 @@
 | **R2 读错误上报闭环**（P1-1 + P2-7） | OP-001 后续 | `msc_disk.c` 读失败保守修（填充+短读返回+计数）或 TinyUSB 2 行 stage 补丁（需真机）；SYS_DATA LBA 限界 + FTL 减法边界 | clean build；EMU-02；真机 USB 注入（V4/V5） |
 | **R3 UI 崩溃路径**（P1-2） | OP-008b 后续 | `refreshDir()` 失败统一复位 + `drawPage` 防御式早退 | **✅ 已完成 2026-12-11**（`7892e7b`）：clean build 0/9；EMU-02 `op009f-r3-final6` PASS；EMU-03 `op009f-r3-golden3` 两帧 0.0000；强制 `f_opendir` 失败注入 `tempA`/`tempB` 两轮 PASS；真机 V-a/V-b/V-c 待验（`03-design-OP-009g.md` §7） |
 | **R4 显示生命周期加固**（P2-1/2/9） | OP-009 后续 | 屏障失败中止 suspend；`restoreBuffer` 失败 emergency；等待超时 op 丢弃；指示器 `0x2C` 真机确认 | **✅ 已完成 2026-12-11**（`617d17a`，8 文件 **+64/−14**）：clean build 0/9；EMU-02 `op009h-r4-final2` PASS；EMU-03 `op009h-r4-golden2` 两帧 0.0000；C4-b `op009h-r4-c4b2` PASS（恢复 0.001462、`Abandon:0`）；TEMP E-07 屏障中止（恢复 0.000206）/ E-08 emergency（恢复 0.0188、无冻屏）均 PASS；P2-9 与真机 V-a/V-b/V-c/V-d、loader 余量 D-28 待验（`03-design-OP-009h.md` §7） |
-| **R5 观测/语义清理**（其余 P2/P3） | 多 OP 后续 | FSR 8/9/10 文案、pagefault 计数、KhiCAS 临界区与 `ktimer_start` 复位、`ui_path_append` 返回 bool、ZRAM 宏同源、压缩率口径、OP039 guard、队列采样 +1、Key Ovf 非阻塞、文档常数 | clean build；EMU-02；选择性 EMU-03 |
+| **R5 观测/语义清理**（其余 P2/P3） | 多 OP 后续 | FSR 8/9/10 文案、pagefault 计数、KhiCAS 临界区与 `ktimer_start` 复位、`ui_path_append` 返回 bool、ZRAM 宏同源、压缩率口径、OP039 guard、队列采样 +1、Key Ovf 非阻塞、文档常数 | **R5a 已完成 2026-12-11**（`753d268`，7 文件 **+80/−30**）：P2-4 FSR 文案、P2-5 `g_pagefault_pending` 计数、P2-7 SYS_DATA LBA 限界 + FTL 回绕安全判界、P2-8 脏位图临界区、P2-10 `ktimer_start`/`intBit` 复位、P3-1/P3-8 采样 +1；clean build 0/9；EMU-02 `op009i-r5a-final1` / EMU-03 `op009i-r5a-golden1` / C4-b `op009i-r5a-c4b1` 均 PASS。**R5b 待做**：P2-6 驱动内自旋、P2-11 `ui_path_append`、P2-12 `UI_OOM` 安全点、P2-13 SHIFT+ON 兜底、其余 P3 |
 
-**PR 判断**：R1–R3 是 PR 前应修项（P1 全部 + 1 条 P2 顺带）；R2 的 TinyUSB 方案与 P2-9 需真机，可作为 PR 描述中的「已知限制」或随真机验证补齐。按当前 62 commits 的规模，**不建议在修 P1 前推送 PR**，避免评审轮次浪费在已知回归上。**R3 已于 2026-12-11 完成（`7892e7b`，见 `03-design-OP-009g.md`）。****R4 亦于 2026-12-11 完成（`617d17a`，见 `03-design-OP-009h.md`）；R1–R4 已全部完成，剩余 R5（纯 P2/P3 清理）。**
+**PR 判断**：R1–R3 是 PR 前应修项（P1 全部 + 1 条 P2 顺带）；R2 的 TinyUSB 方案与 P2-9 需真机，可作为 PR 描述中的「已知限制」或随真机验证补齐。按当前 62 commits 的规模，**不建议在修 P1 前推送 PR**，避免评审轮次浪费在已知回归上。**R3 已于 2026-12-11 完成（`7892e7b`，见 `03-design-OP-009g.md`）。****R4 亦于 2026-12-11 完成（`617d17a`，见 `03-design-OP-009h.md`）；R1–R4 已全部完成；**R5a 已于 2026-12-11 完成（`753d268`，见 `03-design-OP-009i.md`），剩余 R5b（P2-6/P2-11/P2-12/P2-13 + 其余 P3）。**
 
 ---
 

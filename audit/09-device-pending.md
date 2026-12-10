@@ -2,13 +2,13 @@
 
 > 用途：把分散在各设计文档 §7、`08-pr-review.md` 与 `TASKS.md`「待验证项」里的**非离线可闭环**项集中登记，作为无真机阶段的交付清单。每项在拿到真机（或补做 EMU 专项）后按「验证方法」取证，再回填对应设计文档并勾掉本表。
 >
-> 更新：2026-12-11（R4 合并后）。来源行号对应当前 `build-125-opt` @ `617d17a`。
+> 更新：2026-12-11（R5a 合并后）。来源行号对应当前 `build-125-opt` @ `753d268`。
 
 ## 0. 当前阻塞概览
 
 | 类别 | 数量 | 说明 |
 |---|---|---|
-| 必须真机 | 28 | USB MSC/NAND 注入/面板时序/真机时序类（含 R4 loader 余量 D-28） |
+| 必须真机 | 28 | USB MSC/NAND 注入/面板时序/真机时序类（含 R4 loader 余量 D-28）；R5a 的 P2-5/P2-7/P2-8/P2-10 静态修复已完成，真机确认仍待（D-13/D-18/D-22/D-23） |
 | EMU 可补做 | 6 | EMU-03 V2/V4/V5、C4-b 8 循环、C5/C6 注入等（E-07/E-08 已于 R4 完成） |
 | 仅需用户决策 | 1 | OP-029（见 `02-summary.md` 候选） |
 | 已被后续修复覆盖 | 3 | P1-3、P1-4（降级防御性）、P2-3 已修，见 `03-design-OP-009f.md` |
@@ -29,22 +29,22 @@
 | D-10 | OP-009f V-a 真实掉电时序下停机画面可见；V-b 恢复白闪消除；V-c 对话框期间功耗 | 真机抓屏/功耗计 | `03-design-OP-009f.md` §7 |
 | D-11 | OP-009g V-a 插拔 SD/删除正在浏览目录后 UI 不挂；V-b 失败后恢复列表；V-c 频繁失败观感 | 真机文件管理器操作 | `03-design-OP-009g.md` §7 |
 | D-12 | R2（P1-1）读错误上报闭环：TinyUSB 2 行 stage 补丁或保守修 | 真机 USB 读失败注入（V4/V5） | `08-pr-review.md` §6 R2 |
-| D-13 | P2-7 SYS_DATA LBA 限界 + FTL 减法边界（静态修可先做，真机确认回绕不可达） | 真机 SCSI 越界 LBA | `08-pr-review.md` P2-7 |
+| D-13 | P2-7 SYS_DATA LBA 限界 + FTL 减法边界（**静态已完成 R5a `753d268`**：`msc_disk` 限界 + FTL 回绕安全判界；真机确认回绕不可达） | 真机 SCSI 越界 LBA | `08-pr-review.md` P2-7 |
 | D-14 | P2-6 OP-002 残余：驱动内无界自旋使 2 s 上限失效 | 真机 NAND 忙/坏块 | `08-pr-review.md` P2-6 |
 | D-15 | P2-9 指示器逐行 `0x2C` 面板假设（golden crop 不覆盖指示器区） | 真机抓屏对比整屏 | `08-pr-review.md` P2-9 |
 | D-16 | R4 P2-1 屏障失败中止 suspend 的真机时序验证 | 真机挂起/恢复压力 | `08-pr-review.md` §6 R4 |
 | D-17 | R4 P2-2 `restoreBuffer` 失败 emergency 保底的真机内存压力验证 | 真机 KhiCAS 反复进出 | `08-pr-review.md` §6 R4 |
-| D-18 | R5 P2-3 KhiCAS `ktimer_start`/`intBit` 复位后二次进入闪烁/定时逻辑 | 真机二次进入 KhiCAS | `08-pr-review.md` P2-10 |
+| D-18 | R5 P2-3 KhiCAS `ktimer_start`/`intBit` 复位后二次进入闪烁/定时逻辑（**R5a 已复位 `753d268`**） | 真机二次进入 KhiCAS | `08-pr-review.md` P2-10 |
 | D-19 | R5 P2-11 `ui_path_append` 超长路径截断（约 8 层可达） | 真机深层目录删除用例 | `08-pr-review.md` P2-11 |
 | D-20 | R5 P2-12 `UI_OOM` 上下文安全点 | 真机内存压测 | `08-pr-review.md` P2-12 |
 | D-21 | R5 P2-13 SHIFT+ON 退出兜底 | 真机 KhiCAS 退出异常 | `08-pr-review.md` P2-13 |
-| D-22 | R5 P2-5 `g_pagefault_pending` 计数化后的并发验证 | 真机长时间 fault storm | `08-pr-review.md` P2-5 |
-| D-23 | R5 P2-8 KhiCAS 1bpp 脏位图临界区 | 真机 KhiCAS 绘图与 flush 并发 | `08-pr-review.md` P2-8 |
+| D-22 | R5 P2-5 `g_pagefault_pending` 计数化后的并发验证（**R5a 已计数化 `753d268`**） | 真机长时间 fault storm | `08-pr-review.md` P2-5 |
+| D-23 | R5 P2-8 KhiCAS 1bpp 脏位图临界区（**R5a 已加临界区 + 快照清零 `753d268`**） | 真机 KhiCAS 绘图与 flush 并发 | `08-pr-review.md` P2-8 |
 | D-24 | OP-016 SimpShell 退格闪烁（见 02-summary 候选） | 真机 Shell 退格 | `TASKS.md` 待办 |
 | D-25 | OP-017 键盘多键/长按矩阵（见 02-summary 候选） | 真机按键矩阵 | `02-summary.md` |
 | D-26 | OP-021/OP-022/OP-030 数据完整性与电源（见 02-summary 候选） | 真机断电/电池 | `02-summary.md` |
 | D-27 | OP-020 KhiCAS 桩缺陷闭环（静态修可先做，结局需真机 KhiCAS） | 真机 KhiCAS 交互 | `02-summary.md` |
-| D-28 | R4 loader 加载区余量（R4 首次改动 OSLoader：`rom.bin` 96,424 / `sb` 96,656，较审计基线累计 +3,412 B） | 真机 NAND 引导加载新 `OSLoader.sb`，确认引导区余量充足、无覆盖 | `03-design-OP-009h.md` §5 |
+| D-28 | loader 加载区余量（R4 首次改 OSLoader，R5a 再 +216/+208：`rom.bin` **96,640** / `sb` **96,864**，较 2026-11-28 门禁 93,760/93,984 累计 **+2,880 B**） | 真机 NAND 引导加载新 `OSLoader.sb`，确认引导区余量充足、无覆盖 | `03-design-OP-009h.md` §5 |
 
 ## 2. EMU 可补做（无需真机）
 
