@@ -120,11 +120,11 @@
 |---|---|---|---|
 | **R1 显示批处理回归**（P1 全部） | OP-032 后续 | P1-3 Msgbox flush、P1-4 停机画面 flush；顺带 P2-3 白闪顺序（先重绘后刷） | clean build 0/9；EMU-02；EMU-03 golden（crop `22,190,553,409`）+ 新增“F5 确认框可见/停机画面可见”截图用例；TEMP 0 |
 | **R2 读错误上报闭环**（P1-1 + P2-7） | OP-001 后续 | `msc_disk.c` 读失败保守修（填充+短读返回+计数）或 TinyUSB 2 行 stage 补丁（需真机）；SYS_DATA LBA 限界 + FTL 减法边界 | clean build；EMU-02；真机 USB 注入（V4/V5） |
-| **R3 UI 崩溃路径**（P1-2） | OP-008b 后续 | `refreshDir()` 失败统一复位 + `drawPage` 防御式早退 | clean build；EMU-02；EMU-03 文件管理器路径（F2→F5）截图 |
+| **R3 UI 崩溃路径**（P1-2） | OP-008b 后续 | `refreshDir()` 失败统一复位 + `drawPage` 防御式早退 | **✅ 已完成 2026-12-11**（`7892e7b`）：clean build 0/9；EMU-02 `op009f-r3-final6` PASS；EMU-03 `op009f-r3-golden3` 两帧 0.0000；强制 `f_opendir` 失败注入 `tempA`/`tempB` 两轮 PASS；真机 V-a/V-b/V-c 待验（`03-design-OP-009g.md` §7） |
 | **R4 显示生命周期加固**（P2-1/2/9） | OP-009 后续 | 屏障失败中止 suspend；`restoreBuffer` 失败 emergency；等待超时 op 丢弃；指示器 `0x2C` 真机确认 | clean build；EMU-02；EMU-03 golden；C4-b 复测；真机 V5 |
 | **R5 观测/语义清理**（其余 P2/P3） | 多 OP 后续 | FSR 8/9/10 文案、pagefault 计数、KhiCAS 临界区与 `ktimer_start` 复位、`ui_path_append` 返回 bool、ZRAM 宏同源、压缩率口径、OP039 guard、队列采样 +1、Key Ovf 非阻塞、文档常数 | clean build；EMU-02；选择性 EMU-03 |
 
-**PR 判断**：R1–R3 是 PR 前应修项（P1 全部 + 1 条 P2 顺带）；R2 的 TinyUSB 方案与 P2-9 需真机，可作为 PR 描述中的「已知限制」或随真机验证补齐。按当前 62 commits 的规模，**不建议在修 P1 前推送 PR**，避免评审轮次浪费在已知回归上。
+**PR 判断**：R1–R3 是 PR 前应修项（P1 全部 + 1 条 P2 顺带）；R2 的 TinyUSB 方案与 P2-9 需真机，可作为 PR 描述中的「已知限制」或随真机验证补齐。按当前 62 commits 的规模，**不建议在修 P1 前推送 PR**，避免评审轮次浪费在已知回归上。**R3 已于 2026-12-11 完成（`7892e7b`，见 `03-design-OP-009g.md`）。**
 
 ---
 
@@ -148,3 +148,9 @@
 - **P1-3（确认框不可见）**：确认成立并已修复。A/B：`out/emu03/runs/op009f-dialog/shot-255.png` 可见 “Delete File / Press ENTER to confirm.”；关闭修复的 `op009f-dialog-nofix/shot-255.png` 与 `shot-225.png`（文件管理器）完全相同、无对话框（sha256 `af47adbb…`）。修法与证据见 `03-design-OP-009f.md`。
 - **P1-4（停机画面）降级为防御性硬化**：A/B 两版截图 **逐字节相同**（`op009f-shutdown/shot-214.png` 与 `op009f-shutdown-nofix/shot-214.png`，sha256 `a8f64156…`）⇒ EMU 下该缺陷不可复现：`keyMsg` 返回后 `UI_keyScanner` 轮末的 `flush_dirty()` 仍在模拟掉电生效前执行。真实硬件掉电即时性不同，故保留显式 flush 作为时序确定性硬化，不列为 P1。
 - **P2-3（OP-009d 白闪）**：修复改为「`UI_Resume` 置 `UIForceRefresh`，UI 主循环把强制重绘移到 `flush_dirty()` 之前」；白闪窗口 ≤20–40 ms，EMU 截图无法直接取证，以代码顺序与 C4-b 恢复帧 0.0015（=OP-009d 基线）无回归说明，真机待验。
+## 10. 评审后修正（2026-12-11，R3 实施后回填）
+
+- **P1-2（`refreshDir()` 失败后 UI 崩溃）**：确认成立并已修复（固件 commit `7892e7b`，1 文件 **+11/−0**）。`refreshDir()` 在释放并置 NULL `dirItemNames`/`dirItemInfos` 后，于 `f_opendir`/`f_readdir` 失败时直接返回，`*filesCount`/`*pageNow`/`*pageAll`/`*selectedItem` 保持旧值；调用点紧随的 `drawPage()` case 2 按 `*filesCount` 索引 NULL 数组 → UI 任务 HardFault。修法：释放数组后、`f_opendir` 前统一复位为空目录（`UICore.cpp:1141-1147`），并在 `drawPage()` case 2 开头防御早退（`:342-344`）。
+- 证据：EMU-02 `op009f-r3-final6` PASS（110 行、panic 0）；EMU-03 `op009f-r3-golden3` 两帧 0.0000（同 R1 参数）；TEMP 注入强制 `f_opendir` 失败 `op009f-r3-tempA`/`tempB` 两轮 PASS（265 s、1043/999 行、`SYSTEM STATUS` 15 次、panic 0、UI 可继续响应按键）。详表见 `03-design-OP-009g.md`。
+- 未单独构建「关掉修复」镜像做崩溃 A/B（脏树不宜回退构建）；对照为 P1-2 的源码路径推导 + 回滚路径明确。
+- 环境注记：本机 `C:\msys64` 消失导致 `out/phase0/build.ps1` 的 make 生成器不可用，本轮改用 Ninja 生成器构建；QEMU 直跑缺 glib/pixman DLL，已从 `EmuGii/bin` 复制 15 个 DLL 到 qemu 构建目录（均属工具环境，不在仓库内）。
