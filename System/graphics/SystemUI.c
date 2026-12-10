@@ -315,7 +315,15 @@ void SystemUIRefresh()
 
 void SystemUISuspend() {
     vTaskSuspend(pUITask);
-    ll_disp_begin_suspend();
+    if (!ll_disp_begin_suspend()) {
+        /* OP-009h(R4): display barrier timed out; queued flush ops may still
+         * reference disp_buf, so abort the suspend instead of freeing it. */
+        INFO("SystemUISuspend: display barrier timeout, suspend aborted.\n");
+        ll_disp_end_suspend();
+        vTaskResume(pUITask);
+        UIForceRefresh = true;
+        return;
+    }
     UI_Suspend();
 
 }

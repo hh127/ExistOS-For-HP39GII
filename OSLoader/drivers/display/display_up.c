@@ -41,6 +41,8 @@ static uint32_t Last_DispIndicatorBit = 0, Last_DispBatteryBit = 0;
 volatile uint32_t g_disp_drop_cnt = 0;
 volatile uint32_t g_disp_wait_to_cnt = 0;
 volatile uint32_t g_disp_max_pending = 0;
+/* OP-009h(R4): blocking ops whose waiter timed out (buffer no longer owned). */
+volatile uint32_t g_disp_abandon_cnt = 0;
 /* OP-032: guest display flush traffic (counted on the SWI path, sampled by start.c). */
 volatile uint32_t g_flush_swi_cnt = 0;
 volatile uint32_t g_flush_bytes = 0;
@@ -61,10 +63,24 @@ static inline uint32_t disp_prepare_wait(void) {
     return (uint32_t)xTaskGetCurrentTaskHandle();
 }
 
-static inline void disp_wait_done(void) {
+static inline bool disp_wait_done(void) {
     if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(DISP_WAIT_TIMEOUT_MS)) == 0) {
         g_disp_wait_to_cnt++;
+        return false;
     }
+    return true;
+}
+
+/* OP-009h(R4): after a wait timeout the caller's buffer may be released at any
+ * moment (e.g. UI suspend), so flag the queued op; the display task checks
+ * pars[6] before it reads pars[4]. */
+static inline bool disp_wait_done_owned(uint32_t *pars) {
+    if (disp_wait_done()) {
+        return true;
+    }
+    ((volatile uint32_t *)pars)[6] = 1;
+    g_disp_abandon_cnt++;
+    return false;
 }
 
 /* Non-blocking enqueue; on failure caller frees its pars and returns. */
@@ -90,7 +106,7 @@ static bool DisplayReadAreaInternal(uint32_t x_start, uint32_t y_start, uint32_t
         return false;
     }
     DisplayOpaQueue_t opa;
-    uint32_t *pars = pvPortMalloc(6 * sizeof(uint32_t));
+    uint32_t *pars = pvPortMalloc(7 * sizeof(uint32_t)); /* OP-009h(R4): +1 drop flag */
     if (!pars)
         return false;
     uint32_t waiter = block ? disp_prepare_wait() : 0;
@@ -100,6 +116,7 @@ static bool DisplayReadAreaInternal(uint32_t x_start, uint32_t y_start, uint32_t
     pars[3] = y_end;
     pars[4] = (uint32_t)buf;
     pars[5] = waiter;
+    pars[6] = 0;
     opa.opa = DISPOPA_READ_VRAM;
     opa.parNum = 6;
     opa.pars = pars;
@@ -109,7 +126,7 @@ static bool DisplayReadAreaInternal(uint32_t x_start, uint32_t y_start, uint32_t
     }
     if (block) {
         /* buf stays valid until the display task copied the pixels back. */
-        disp_wait_done();
+        return disp_wait_done_owned(pars);
     }
     return true;
 }
@@ -134,7 +151,7 @@ bool DisplayFlushArea(uint32_t x_start, uint32_t y_start, uint32_t x_end, uint32
         return false;
     }
     DisplayOpaQueue_t opa;
-    uint32_t *pars = pvPortMalloc(6 * sizeof(uint32_t));
+    uint32_t *pars = pvPortMalloc(7 * sizeof(uint32_t)); /* OP-009h(R4): +1 drop flag */
     if (!pars)
         return false;
 
@@ -146,6 +163,7 @@ bool DisplayFlushArea(uint32_t x_start, uint32_t y_start, uint32_t x_end, uint32
     pars[3] = y_end;
     pars[4] = (uint32_t)buf;
     pars[5] = waiter;
+    pars[6] = 0;
 
     opa.opa = DISPOPA_FLUSH_AREA;
     opa.parNum = 6;
@@ -156,7 +174,7 @@ bool DisplayFlushArea(uint32_t x_start, uint32_t y_start, uint32_t x_end, uint32
     }
     if (block) {
         /* buf stays valid until the display task finished reading it. */
-        disp_wait_done();
+        return disp_wait_done_owned(pars);
     }
     return true;
 }
@@ -448,6 +466,11 @@ void DisplayTask() {
                 portDispClean();
                 break;
             case DISPOPA_FLUSH_AREA: {
+                if (((volatile uint32_t *)curOpa.pars)[6]) {
+                    /* OP-009h(R4): the waiter timed out and may have released pars[4]. */
+                    vPortFree(curOpa.pars);
+                    break;
+                }
                 uint32_t x_start = curOpa.pars[0];
                 uint32_t y_start = curOpa.pars[1];
                 uint32_t x_end = curOpa.pars[2];
@@ -586,6 +609,11 @@ void DisplayTask() {
                 vPortFree(curOpa.pars);
             } break;
             case DISPOPA_READ_VRAM: {
+                if (((volatile uint32_t *)curOpa.pars)[6]) {
+                    /* OP-009h(R4): the waiter timed out and may have released pars[4]. */
+                    vPortFree(curOpa.pars);
+                    break;
+                }
                 uint32_t x_start = curOpa.pars[0];
                 uint32_t y_start = curOpa.pars[1];
                 uint32_t x_end = curOpa.pars[2];

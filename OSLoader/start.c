@@ -74,6 +74,7 @@ extern uint32_t g_mtd_timeout_cnt;
 extern volatile uint32_t g_disp_drop_cnt;
 extern volatile uint32_t g_disp_wait_to_cnt;
 extern volatile uint32_t g_disp_max_pending;
+extern volatile uint32_t g_disp_abandon_cnt;
 /* OP-009e: key event counters (C1) */
 extern volatile uint32_t g_key_evt_cnt;
 extern volatile uint32_t g_key_capt_cnt;
@@ -1005,7 +1006,7 @@ void vBatteryMon(void *__n) {
 #else
             printf("Queue Stats: SWI MaxDepth:%lu Drops:%lu IO_Timeouts:%lu\n", g_llapi_queue_max, g_llapi_drop_cnt, g_mtd_timeout_cnt);
 #endif
-            printf("Disp Stats: Max:%lu Drops:%lu WaitTO:%lu Flush:%lu FlushKB:%lu RectMax:%lu LCDWaitTO:%lu\n", g_disp_max_pending, g_disp_drop_cnt, g_disp_wait_to_cnt, g_flush_swi_cnt, g_flush_bytes / 1024, g_flush_rect_max, g_lcd_wait_to_cnt);
+            printf("Disp Stats: Max:%lu Drops:%lu WaitTO:%lu Abandon:%lu Flush:%lu FlushKB:%lu RectMax:%lu LCDWaitTO:%lu\n", g_disp_max_pending, g_disp_drop_cnt, g_disp_wait_to_cnt, g_disp_abandon_cnt, g_flush_swi_cnt, g_flush_bytes / 1024, g_flush_rect_max, g_lcd_wait_to_cnt);
             printf("Key Stats: Evt:%lu Capt:%lu Ovf:%lu\n", g_key_evt_cnt, g_key_capt_cnt, g_key_q_ovf);
 #if OP039_ENABLE
             {

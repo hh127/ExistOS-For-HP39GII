@@ -150,10 +150,16 @@ public:
     void restoreBuffer() {
         if (!disp_buf) {
             this->disp_buf = (uint8_t *)pvPortMalloc(disp_w * disp_h);
-            this->disp_emergency = false;
-            if (this->disp_buf) {
-                memset(this->disp_buf, 0xff, (size_t)disp_w * disp_h); /* OP-009d: undrawn pixels must be background */
+            if (!this->disp_buf) {
+                /* OP-009h(R4): a failed 32 KiB restore used to leave the screen
+                 * frozen forever. Fall back to the reserved emergency scratch
+                 * buffer so drawing and flushing keep working (degraded mode). */
+                printf("UI display: restore buffer failed, using emergency buffer.\n");
+                this->emergencyBuffer();
+                return;
             }
+            this->disp_emergency = false;
+            memset(this->disp_buf, 0xff, (size_t)disp_w * disp_h); /* OP-009d: undrawn pixels must be background */
         }
     }
 
@@ -370,7 +376,9 @@ public:
         return (ret);
     }
     ~UI_Display() {
-        vPortFree(this->disp_buf);
+        if (this->disp_buf && !this->disp_emergency) {
+            vPortFree(this->disp_buf);
+        }
     }
 };
 #if 0

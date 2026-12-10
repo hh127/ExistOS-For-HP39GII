@@ -525,9 +525,13 @@ void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
             } break;
 
             case LL_SWI_DISPLAY_BEGIN_SUSPEND: {
-                if (!DisplayBeginSuspend(500)) {
+                /* OP-009h(R4): report the barrier result so the caller can abort
+                 * the suspend instead of freeing a buffer that is still queued. */
+                bool suspend_ok = DisplayBeginSuspend(500);
+                if (!suspend_ok) {
                     INFO("Display suspend barrier timeout.\n");
                 }
+                *currentCall.pRet = suspend_ok ? 1u : 0u;
             } break;
 
             case LL_SWI_DISPLAY_END_SUSPEND: {

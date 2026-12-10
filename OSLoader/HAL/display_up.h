@@ -39,6 +39,7 @@ void DisplayEndSuspend(void);
 extern volatile uint32_t g_disp_drop_cnt;
 extern volatile uint32_t g_disp_wait_to_cnt;
 extern volatile uint32_t g_disp_max_pending;
+extern volatile uint32_t g_disp_abandon_cnt; /* OP-009h(R4) */
 extern volatile uint32_t g_flush_swi_cnt;
 extern volatile uint32_t g_flush_bytes;
 extern volatile uint32_t g_flush_rect_max;

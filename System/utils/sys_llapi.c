@@ -44,7 +44,7 @@ DECDEF_LLSWI(void,         ll_disp_put_area,      (uint8_t *vbuffer,
                                                    uint32_t x1, uint32_t y1)              ,LL_SWI_DISPLAY_FLUSH           );
 
 DECDEF_LLSWI(void,         ll_disp_set_indicator, (int indicateBit, int BatInt)           ,LL_SWI_DISPLAY_SET_INDICATION  );
-DECDEF_LLSWI(void,         ll_disp_begin_suspend, (void)                                 ,LL_SWI_DISPLAY_BEGIN_SUSPEND  );
+DECDEF_LLSWI(bool,         ll_disp_begin_suspend, (void)                                 ,LL_SWI_DISPLAY_BEGIN_SUSPEND  );
 DECDEF_LLSWI(void,         ll_disp_end_suspend,   (void)                                 ,LL_SWI_DISPLAY_END_SUSPEND    );
 
 DECDEF_LLSWI(uint32_t,     ll_serial_getch,       (void)                                  ,LL_SWI_SERIAL_GETCH             );
