@@ -121,10 +121,10 @@
 | **R1 显示批处理回归**（P1 全部） | OP-032 后续 | P1-3 Msgbox flush、P1-4 停机画面 flush；顺带 P2-3 白闪顺序（先重绘后刷） | clean build 0/9；EMU-02；EMU-03 golden（crop `22,190,553,409`）+ 新增“F5 确认框可见/停机画面可见”截图用例；TEMP 0 |
 | **R2 读错误上报闭环**（P1-1 + P2-7） | OP-001 后续 | `msc_disk.c` 读失败保守修（填充+短读返回+计数）或 TinyUSB 2 行 stage 补丁（需真机）；SYS_DATA LBA 限界 + FTL 减法边界 | clean build；EMU-02；真机 USB 注入（V4/V5） |
 | **R3 UI 崩溃路径**（P1-2） | OP-008b 后续 | `refreshDir()` 失败统一复位 + `drawPage` 防御式早退 | **✅ 已完成 2026-12-11**（`7892e7b`）：clean build 0/9；EMU-02 `op009f-r3-final6` PASS；EMU-03 `op009f-r3-golden3` 两帧 0.0000；强制 `f_opendir` 失败注入 `tempA`/`tempB` 两轮 PASS；真机 V-a/V-b/V-c 待验（`03-design-OP-009g.md` §7） |
-| **R4 显示生命周期加固**（P2-1/2/9） | OP-009 后续 | 屏障失败中止 suspend；`restoreBuffer` 失败 emergency；等待超时 op 丢弃；指示器 `0x2C` 真机确认 | clean build；EMU-02；EMU-03 golden；C4-b 复测；真机 V5 |
+| **R4 显示生命周期加固**（P2-1/2/9） | OP-009 后续 | 屏障失败中止 suspend；`restoreBuffer` 失败 emergency；等待超时 op 丢弃；指示器 `0x2C` 真机确认 | **✅ 已完成 2026-12-11**（`617d17a`，8 文件 **+64/−14**）：clean build 0/9；EMU-02 `op009h-r4-final2` PASS；EMU-03 `op009h-r4-golden2` 两帧 0.0000；C4-b `op009h-r4-c4b2` PASS（恢复 0.001462、`Abandon:0`）；TEMP E-07 屏障中止（恢复 0.000206）/ E-08 emergency（恢复 0.0188、无冻屏）均 PASS；P2-9 与真机 V-a/V-b/V-c/V-d、loader 余量 D-28 待验（`03-design-OP-009h.md` §7） |
 | **R5 观测/语义清理**（其余 P2/P3） | 多 OP 后续 | FSR 8/9/10 文案、pagefault 计数、KhiCAS 临界区与 `ktimer_start` 复位、`ui_path_append` 返回 bool、ZRAM 宏同源、压缩率口径、OP039 guard、队列采样 +1、Key Ovf 非阻塞、文档常数 | clean build；EMU-02；选择性 EMU-03 |
 
-**PR 判断**：R1–R3 是 PR 前应修项（P1 全部 + 1 条 P2 顺带）；R2 的 TinyUSB 方案与 P2-9 需真机，可作为 PR 描述中的「已知限制」或随真机验证补齐。按当前 62 commits 的规模，**不建议在修 P1 前推送 PR**，避免评审轮次浪费在已知回归上。**R3 已于 2026-12-11 完成（`7892e7b`，见 `03-design-OP-009g.md`）。**
+**PR 判断**：R1–R3 是 PR 前应修项（P1 全部 + 1 条 P2 顺带）；R2 的 TinyUSB 方案与 P2-9 需真机，可作为 PR 描述中的「已知限制」或随真机验证补齐。按当前 62 commits 的规模，**不建议在修 P1 前推送 PR**，避免评审轮次浪费在已知回归上。**R3 已于 2026-12-11 完成（`7892e7b`，见 `03-design-OP-009g.md`）。****R4 亦于 2026-12-11 完成（`617d17a`，见 `03-design-OP-009h.md`）；R1–R4 已全部完成，剩余 R5（纯 P2/P3 清理）。**
 
 ---
 
@@ -154,3 +154,10 @@
 - 证据：EMU-02 `op009f-r3-final6` PASS（110 行、panic 0）；EMU-03 `op009f-r3-golden3` 两帧 0.0000（同 R1 参数）；TEMP 注入强制 `f_opendir` 失败 `op009f-r3-tempA`/`tempB` 两轮 PASS（265 s、1043/999 行、`SYSTEM STATUS` 15 次、panic 0、UI 可继续响应按键）。详表见 `03-design-OP-009g.md`。
 - 未单独构建「关掉修复」镜像做崩溃 A/B（脏树不宜回退构建）；对照为 P1-2 的源码路径推导 + 回滚路径明确。
 - 环境注记：本机 `C:\msys64` 消失导致 `out/phase0/build.ps1` 的 make 生成器不可用，本轮改用 Ninja 生成器构建；QEMU 直跑缺 glib/pixman DLL，已从 `EmuGii/bin` 复制 15 个 DLL 到 qemu 构建目录（均属工具环境，不在仓库内）。
+
+## 11. 评审后修正（2026-12-11，R4 实施后回填）
+
+- **P2-1（屏障/等待超时后仍释放 `disp_buf` → UAF）**：确认成立并已修复（固件 `617d17a`）。`DisplayBeginSuspend()` 结果经 SWI R0 回传（`llapi.c`）→ `SystemUISuspend()` 在屏障失败时**中止 suspend**（恢复 UI 任务、不释放 `disp_buf`）；`disp_wait_done_owned()` 对超时 op 置 `pars[6]`，Display 任务在 `FLUSH_AREA`/`READ_VRAM` 入口丢弃该 op（不读 `pars[4]`）。证据：TEMP E-07 强制首次屏障失败 → 串口 `SystemUISuspend: display barrier timeout, suspend aborted.`、KhiCAS 未挂起仍可进/退、恢复 0.000206、panic 0。
+- **P2-2（`restoreBuffer()` 失败静默冻屏）**：确认成立并已修复：分配失败打印日志并 `emergencyBuffer()` 兜底（`disp_emergency` 置位；析构不 `vPortFree` 应急指针）。证据：TEMP E-08 强制首次恢复分配失败 → 串口 `UI display: restore buffer failed, using emergency buffer.`、桌面恢复（ratio 0.0188、非黑屏、后续 `Flush` 正常）、panic 0；该强制降级路径的 1.9% 像素差为可接受降级，正常路径不受影响。
+- **P2-1b（残余竞态）/ P2-9（指示器 `0x2C`）**：本轮不写代码；P2-9 登记 `09-device-pending.md` D-15，loader 余量登记 D-28，真机验证见 `03-design-OP-009h.md` §7 V-a/V-b/V-c/V-d。
+- 环境：C4-b 首次日程（`op009h-r4-c4b1`）因首次启动需 F2 格式化、`enter@150` 落在格式化过程被丢弃而无效（**非回归**），改用「F2 格式化 → ENTER 进 KhiCAS（`enter@200` 兜底）→ SHIFT+ON 退出 → HOME 回桌面」稳健日程（`op009h-r4-c4b2`）重跑通过。

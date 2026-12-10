@@ -2,14 +2,14 @@
 
 > 用途：把分散在各设计文档 §7、`08-pr-review.md` 与 `TASKS.md`「待验证项」里的**非离线可闭环**项集中登记，作为无真机阶段的交付清单。每项在拿到真机（或补做 EMU 专项）后按「验证方法」取证，再回填对应设计文档并勾掉本表。
 >
-> 更新：2026-12-11（R3 合并后）。来源行号对应当前 `build-125-opt` @ `2b07711`。
+> 更新：2026-12-11（R4 合并后）。来源行号对应当前 `build-125-opt` @ `617d17a`。
 
 ## 0. 当前阻塞概览
 
 | 类别 | 数量 | 说明 |
 |---|---|---|
-| 必须真机 | 27 | USB MSC/NAND 注入/面板时序/真机时序类 |
-| EMU 可补做 | 8 | EMU-03 V2/V4/V5、C4-b 8 循环、C5/C6 注入等 |
+| 必须真机 | 28 | USB MSC/NAND 注入/面板时序/真机时序类（含 R4 loader 余量 D-28） |
+| EMU 可补做 | 6 | EMU-03 V2/V4/V5、C4-b 8 循环、C5/C6 注入等（E-07/E-08 已于 R4 完成） |
 | 仅需用户决策 | 1 | OP-029（见 `02-summary.md` 候选） |
 | 已被后续修复覆盖 | 3 | P1-3、P1-4（降级防御性）、P2-3 已修，见 `03-design-OP-009f.md` |
 
@@ -44,6 +44,7 @@
 | D-25 | OP-017 键盘多键/长按矩阵（见 02-summary 候选） | 真机按键矩阵 | `02-summary.md` |
 | D-26 | OP-021/OP-022/OP-030 数据完整性与电源（见 02-summary 候选） | 真机断电/电池 | `02-summary.md` |
 | D-27 | OP-020 KhiCAS 桩缺陷闭环（静态修可先做，结局需真机 KhiCAS） | 真机 KhiCAS 交互 | `02-summary.md` |
+| D-28 | R4 loader 加载区余量（R4 首次改动 OSLoader：`rom.bin` 96,424 / `sb` 96,656，较审计基线累计 +3,412 B） | 真机 NAND 引导加载新 `OSLoader.sb`，确认引导区余量充足、无覆盖 | `03-design-OP-009h.md` §5 |
 
 ## 2. EMU 可补做（无需真机）
 
@@ -55,8 +56,8 @@
 | E-04 | C5 异步回退 + 缓冲中毒注入 | TEMP 注入 + EMU-03 | `03-design-OP-009-C4C6.md` §14 |
 | E-05 | C6 跳过 barrier 注入 | 同上 | 同上 |
 | E-06 | C4-b 8 循环（受 300 s 上限/丢键限制） | 分片运行或提高 `--seconds` | `TASKS.md:246` |
-| E-07 | R4 P2-1 注入等待超时（`DisplayFlushArea` 返回失败） | TEMP 强制超时 + EMU-02/03 | R4 实施时 |
-| E-08 | R4 P2-2 注入分配失败（`restoreBuffer` OOM） | TEMP 注入 + EMU-03 | R4 实施时 |
+| E-07 | ✅ 已完成（R4） | TEMP 强制首次 `DisplayBeginSuspend` 失败 + EMU-03 | `op009h-r4-tempe07` PASS：串口 `SystemUISuspend: display barrier timeout, suspend aborted.`、KhiCAS 未挂起仍可进/退、恢复 0.000206、panic 0；见 `03-design-OP-009h.md` §3.2 |
+| E-08 | ✅ 已完成（R4） | TEMP 强制首次 `restoreBuffer` 分配失败 + EMU-03 | `op009h-r4-tempe08` PASS：串口 `UI display: restore buffer failed, using emergency buffer.`、桌面恢复（ratio 0.0188、无冻屏）、Flush 11→27、panic 0；见 §3.2 |
 
 ## 3. 仅需用户决策
 
