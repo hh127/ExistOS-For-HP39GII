@@ -339,6 +339,9 @@ void drawPage(int page) {
         break;
 
     case 2:
+        if ((dirItemNames == NULL) || (dirItemInfos == NULL)) {
+            break; /* OP-009g(R3): never dereference a failed refresh. */
+        }
         uidisp->draw_box(DISPX, DISPY + 16, 255, DISPY + 16, -1, 0);
         uidisp->draw_printf(DISPX, DISPY, 16, 0, 255, "%d item(s) [%s] (%d/%d)", *filesCount, pathNow, (*filesCount == 0 ? 0 : *pageNow), *pageAll);
         for (int i = 1; i <= 5 && ((*pageNow - 1) * 5 + i) <= *filesCount; i++) {
@@ -1134,6 +1137,14 @@ void refreshDir() {
         free(dirItemInfos);
         dirItemInfos = NULL;
     }
+
+    /* OP-009g(R3): the item arrays were just released.  Until the refresh
+       succeeds a stale *filesCount would make drawPage() read through a
+       NULL/dangling array, so report an empty directory instead. */
+    *filesCount = 0;
+    *pageNow = 1;
+    *pageAll = 0;
+    *selectedItem = 1;
 
     if (f_opendir(&fileManagerDir, pathNow) == FR_OK) {
         if (f_readdir(&fileManagerDir, &fileInfo) == FR_OK) {
