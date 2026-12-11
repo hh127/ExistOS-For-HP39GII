@@ -1,0 +1,12 @@
+{
+  "manifest_version": 1,
+  "recorded_at": "2026-12-11",
+  "note": "EMU-03 golden frames used by emu03_visual.py --golden-set desktop2 --diff-crop 22,190,553,409. Captured from the EmuGII chain pinned in emulator-lock.json; regenerate with --update-golden only for intentional UI changes.",
+  "sets": {
+    "desktop2": {
+      "shot-200.png": "64e06625b4b8206ea082b724b9837a948bc80883e2b67c11f02343f67b7242d9",
+      "shot-230.png": "b8f21ec4b27cb4018a36ac2c786bab8f1288a820952da9409221df332c6c3de4",
+      "shot-260.png": "46ea25e603f82b0ac961a388ae5f3675c1aef15ec1ecc7fb77050208dfbe9624"
+    }
+  }
+}

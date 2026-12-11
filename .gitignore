@@ -85,3 +85,7 @@ result
 
 # Local build/validation artifacts (workspace repo/out)
 /out/
+
+# Python bytecode produced by verification harness
+__pycache__/
+*.pyc
