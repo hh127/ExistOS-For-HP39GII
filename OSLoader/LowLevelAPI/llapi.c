@@ -664,6 +664,14 @@ void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
                 portBoardPowerOff();
             }break;
 
+            case LL_SWI_PWR_RESET:
+            case LL_SWI_PWR_HIBERNATE:
+                /* OP-042: reserved SWI numbers without a host implementation. Handle
+                   them here so the call does not fall into default and bounce an
+                   SVC back to the guest. */
+                LLAPI_INFO("PWR RESET/HIBERNATE ignored (unimplemented).\n");
+                break;
+
             case LL_SWI_MEM_PHY_INFO:
             {
                 //#include "cdmp.h"
