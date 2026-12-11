@@ -58,6 +58,10 @@ void crash_handler(crash_type_t type, const char* file, int line, const char* de
 // 获取当前栈跟踪
 uint32_t crash_log_get_stack_trace(uint8_t* buffer, uint32_t buffer_size);
 
+// 拷贝指定 SP 附近的栈内容（OP-019：用调用方给出的故障 SP，而不是本函数自己的 SP）
+uint32_t crash_log_capture_stack(uint8_t* buffer, uint32_t buffer_size, uint32_t sp);
+
+
 #ifdef __cplusplus
 }
 #endif
