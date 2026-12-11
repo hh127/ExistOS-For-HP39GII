@@ -1,5 +1,17 @@
 #pragma once
 
+/* OP-043: the inline bodies below use pvPortMalloc, RAM_BASE/
+   BASIC_RAM_SIZE, LCD_PIX_W/H, size_t and mem* / str* functions, so this
+   header must not depend on the include order chosen by its users. */
+#include <stdint.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "FreeRTOS.h"
+#include "SysConf.h"
+#include "SystemUI.h"
+
 #include "UI_Config.h"
 #include "UI_Language.h"
 

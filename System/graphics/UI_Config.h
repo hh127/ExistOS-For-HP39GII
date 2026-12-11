@@ -2,6 +2,9 @@
 
 #include "keyboard_gii39.h"
 
+/* OP-043: FUNCKEY_BAR_* below expand LCD_PIX_W/H from SystemUI.h. */
+#include "SystemUI.h"
+
 #define UI_LANG_EN      0
 #define UI_LANG_CN      1
 
