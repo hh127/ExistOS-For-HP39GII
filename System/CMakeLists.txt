@@ -70,13 +70,13 @@ target_compile_options(sys.elf PRIVATE -mtune=arm926ej-s -mcpu=arm926ej-s -mlitt
 #-ffunction-sections -fno-strict-aliasing -fomit-frame-pointer
 #-fcommon -fno-strict-aliasing -fomit-frame-pointer
 #-fpermissive  -fdata-sections
-#-fno-exceptions 
+$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>
 ) 
 
 #set_property(TARGET lvgl PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
 #set_property(TARGET gb PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
 
-target_link_libraries(sys.elf -lm -lc -lrdimon -lgcc -lstdc++ -nostartfiles
+target_link_libraries(sys.elf -lm -lc -lgcc -lstdc++ -nostartfiles
 tjpgd
 #gb 
 #emu48
