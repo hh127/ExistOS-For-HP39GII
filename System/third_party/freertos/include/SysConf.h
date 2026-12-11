@@ -34,7 +34,12 @@ _Static_assert((GUEST_RAM_LOGICAL_PAGES * GUEST_RAM_PAGE_SIZE) == GUEST_RAM_LOGI
 
 
 
-#define KhiCAS_STACK_SIZE   (24 * 1024)         //(Store in HEAP by malloc();)
+/* OP-036: the unit is StackType_t words (4 B on the ARM926 target), NOT bytes:
+ * xTaskCreate(khicasTask, "KhiCAS", KhiCAS_STACK_SIZE, ...) commits
+ * 24 * 1024 * 4 = 98,304 B (~96 KiB) of heap through pvPortMalloc().  Kept at
+ * 24K words until a trustworthy stack high-water mark is measured
+ * (configCHECK_FOR_STACK_OVERFLOW == 0 today, so nothing checks it). */
+#define KhiCAS_STACK_SIZE   (24 * 1024)         /* StackType_t words, not bytes */
 
 
 #endif

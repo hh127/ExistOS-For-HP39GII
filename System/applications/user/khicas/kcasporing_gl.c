@@ -24,6 +24,14 @@ char *virtual_screen=0;
 
 char *scale_vir_screen=0;
 
+/* OP-036: 1bpp flush staging band. The 1bpp path only expands a few 8bpp rows
+ * at a time before handing them to the display SWI, so the full
+ * VIR_LCD_PIX_H*VIR_LCD_PIX_W (32,512 B) virtual screen buffer is not needed
+ * for that; it is only used by the 8bpp paths below.  Keeping this band in
+ * .bss makes the staging independent of pvPortMalloc() failure. */
+#define VGL_BAND_ROWS   (4)
+static char vgl_band[VGL_BAND_ROWS * VIR_LCD_PIX_W];
+
 char * screen_1bpp =(char *)0x02000000;
 
 #define X_OFFSET    (0)
@@ -111,6 +119,20 @@ static void vGL_expand_row(int r, char *dst) {
   }
 }
 
+/* OP-036: lazily allocate the full 8bpp virtual screen.  It is only used
+ * while the KhiCAS library clears khicas_1bpp around Graph2d::ui(), a path
+ * the 1bpp text/console UI never enters; allocating it on first use keeps
+ * 32,512 B of heap available unless that path is really taken.  Callers
+ * cope with NULL instead of dereferencing it if the allocation fails. */
+static char *vGL_vscreen(void) {
+  if (!virtual_screen) {
+    virtual_screen = pvPortMalloc(VIR_LCD_PIX_H * VIR_LCD_PIX_W);
+    if (!virtual_screen)
+      printf("Failed to alloca virtual screen memory!\n");
+  }
+  return virtual_screen;
+}
+
 void vGL_FlushVScreen()
 {
   if (khicas_1bpp){
@@ -144,11 +166,18 @@ void vGL_FlushVScreen()
         }
         yy++;
       }
-      if (((e - s + 1) >= 4) && virtual_screen) {
-        for (int r = s; r <= e; r++) {
-          vGL_expand_row(r, virtual_screen + r * VIR_LCD_PIX_W);
+      if ((e - s + 1) >= 4) {
+        int band_start = s;
+        while (band_start <= e) {
+          int band_end = band_start + VGL_BAND_ROWS - 1;
+          if (band_end > e)
+            band_end = e;
+          for (int r = band_start; r <= band_end; r++) {
+            vGL_expand_row(r, vgl_band + (r - band_start) * VIR_LCD_PIX_W);
+          }
+          ll_disp_put_area(vgl_band, 0, band_start, VIR_LCD_PIX_W - 1, band_end);
+          band_start = band_end + 1;
         }
-        ll_disp_put_area(virtual_screen + s * VIR_LCD_PIX_W, 0, s, VIR_LCD_PIX_W - 1, e);
       } else {
         char tab[VIR_LCD_PIX_W];
         for (int r = s; r <= e; r++) {
@@ -180,7 +209,8 @@ void vGL_FlushVScreen()
     }
     ll_disp_put_area(scale_vir_screen, 0, 0, VIR_LCD_PIX_W - 1, VIR_LCD_PIX_H - 1);
 #else
-    ll_disp_put_area(virtual_screen, 0, 1, VIR_LCD_PIX_W - 1, VIR_LCD_PIX_H - 1);
+    if (virtual_screen)
+      ll_disp_put_area(virtual_screen, 0, 1, VIR_LCD_PIX_W - 1, VIR_LCD_PIX_H - 1);
 #endif
 }
 
@@ -197,8 +227,11 @@ void vGL_set_pixel(unsigned x,unsigned y,int c){
       screen_1bpp[pos] &= ~shift;
     vGL_mark_row((int)y);
   }
-  else
-    virtual_screen[x + y * VIR_LCD_PIX_W] = c;
+  else {
+    char *vs = vGL_vscreen();
+    if (vs)
+      vs[x + y * VIR_LCD_PIX_W] = c;
+  }
 }
 
 void vGL_SetPoint(unsigned int x, unsigned int y, int c)
@@ -225,7 +258,10 @@ int vGL_GetPoint(unsigned int x,unsigned int y)
       int pos=(x+VIR_LCD_PIX_W*y)>>3;
       return (screen_1bpp[pos] & shift)?0xff:0;
     }    
-    return virtual_screen[x + y * VIR_LCD_PIX_W];
+    {
+      char *vs = vGL_vscreen();
+      return vs ? vs[x + y * VIR_LCD_PIX_W] : 0;
+    }
 }  
     
 void vGL_putChar(int x0, int y0, char ch, int fg, int bg, int fontSize) {
@@ -412,9 +448,12 @@ void vGL_reverseArea(unsigned int x0, unsigned int y0, unsigned int x1, unsigned
       }
     }
     else {
-      for (int y = y0; y < y1; y++){
-        for (int x = x0; x < x1; x++) {
-          virtual_screen[x + y * VIR_LCD_PIX_W] = ~virtual_screen[x + y * VIR_LCD_PIX_W];
+      char *vs = vGL_vscreen();
+      if (vs) {
+        for (int y = y0; y < y1; y++){
+          for (int x = x0; x < x1; x++) {
+            vs[x + y * VIR_LCD_PIX_W] = ~vs[x + y * VIR_LCD_PIX_W];
+          }
         }
       }
     }
@@ -524,15 +563,16 @@ int vGL_Initialize() {
   memset(screen_1bpp, COLOR_WHITE, VIR_LCD_PIX_H * VIR_LCD_PIX_W / 8);
   vGL_mark_all();
 
-  if (!virtual_screen)
-    virtual_screen = pvPortMalloc(VIR_LCD_PIX_H * VIR_LCD_PIX_W);
-  if (!virtual_screen) {
-    vPortFree(screen_1bpp);
-    printf("Failed to alloca virtual screen memory!\n");
-    return -1;
-  }
-  if (!khicas_1bpp)
+  /* OP-036: with khicas_1bpp == 1 the full 8bpp screen is not allocated
+   * here at all; the 1bpp flush uses the static vgl_band above and the rare
+   * transient 8bpp path allocates the buffer itself (vGL_vscreen). */
+  if (!khicas_1bpp) {
+    if (!vGL_vscreen()) {
+      vPortFree(screen_1bpp);
+      return -1;
+    }
     memset(virtual_screen, COLOR_WHITE, VIR_LCD_PIX_H * VIR_LCD_PIX_W);
+  }
 
 #if SCALE_ENABLE
   scale_vir_screen = pvPortMalloc(VIR_LCD_PIX_W * VIR_LCD_PIX_W);
