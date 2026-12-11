@@ -124,7 +124,7 @@
 | **R4 显示生命周期加固**（P2-1/2/9） | OP-009 后续 | 屏障失败中止 suspend；`restoreBuffer` 失败 emergency；等待超时 op 丢弃；指示器 `0x2C` 真机确认 | **✅ 已完成 2026-12-11**（`617d17a`，8 文件 **+64/−14**）：clean build 0/9；EMU-02 `op009h-r4-final2` PASS；EMU-03 `op009h-r4-golden2` 两帧 0.0000；C4-b `op009h-r4-c4b2` PASS（恢复 0.001462、`Abandon:0`）；TEMP E-07 屏障中止（恢复 0.000206）/ E-08 emergency（恢复 0.0188、无冻屏）均 PASS；P2-9 与真机 V-a/V-b/V-c/V-d、loader 余量 D-28 待验（`03-design-OP-009h.md` §7） |
 | **R5 观测/语义清理**（其余 P2/P3） | 多 OP 后续 | FSR 8/9/10 文案、pagefault 计数、KhiCAS 临界区与 `ktimer_start` 复位、`ui_path_append` 返回 bool、ZRAM 宏同源、压缩率口径、OP039 guard、队列采样 +1、Key Ovf 非阻塞、文档常数 | **R5a 已完成 2026-12-11**（`753d268`，7 文件 **+80/−30**）：P2-4 FSR 文案、P2-5 `g_pagefault_pending` 计数、P2-7 SYS_DATA LBA 限界 + FTL 回绕安全判界、P2-8 脏位图临界区、P2-10 `ktimer_start`/`intBit` 复位、P3-1/P3-8 采样 +1；clean build 0/9；EMU-02 `op009i-r5a-final1` / EMU-03 `op009i-r5a-golden1` / C4-b `op009i-r5a-c4b1` 均 PASS。**R5b 已完成 2026-12-11**（`b334e0f`，7 文件 **+110/−64**）：P2-6 28 处 GPMI 自旋加 500 ms 上限 + 重试前通道复位（`GPMIWaitTO` 观测）、P2-11 `ui_path_append` 返回 bool + F5 拒删、P2-12 `UI_OOM` 只置标志 + UI 任务安全点渲染、P2-13 `XcasExitCb==NULL` 兜底恢复 UI、P3-2 键队列非阻塞、P3-9 脏行 −1；clean build 0/9；EMU-02 `op009j-r5b-final2` / EMU-03 `op009j-r5b-golden2` / C4-b `op009j-r5b-c4b4`（恢复 0.001462）均 PASS；残留真机 D-14/D-19/D-20/D-21/D-29 |
 
-**PR 判断**：R1–R3 是 PR 前应修项（P1 全部 + 1 条 P2 顺带）；R2 的 TinyUSB 方案与 P2-9 需真机，可作为 PR 描述中的「已知限制」或随真机验证补齐。按当前 62 commits 的规模，**不建议在修 P1 前推送 PR**，避免评审轮次浪费在已知回归上。**R3 已于 2026-12-11 完成（`7892e7b`，见 `03-design-OP-009g.md`）。****R4 亦于 2026-12-11 完成（`617d17a`，见 `03-design-OP-009h.md`）；R1–R4 已全部完成；**R5a 已于 2026-12-11 完成（`753d268`，见 `03-design-OP-009i.md`）。****R5b 亦于 2026-12-11 完成（`b334e0f`，见 `03-design-OP-009j.md`）；R1–R5 修复批次全部完成，剩余为真机/EMU 补做项（`09-device-pending.md`）。**
+**PR 判断**：R1–R3 是 PR 前应修项（P1 全部 + 1 条 P2 顺带）；R2 的 TinyUSB 方案与 P2-9 需真机，可作为 PR 描述中的「已知限制」或随真机验证补齐。按当前 62 commits 的规模，**不建议在修 P1 前推送 PR**，避免评审轮次浪费在已知回归上。**R3 已于 2026-12-11 完成（`7892e7b`，见 `03-design-OP-009g.md`）。****R4 亦于 2026-12-11 完成（`617d17a`，见 `03-design-OP-009h.md`）；R1–R4 已全部完成；**R5a 已于 2026-12-11 完成（`753d268`，见 `03-design-OP-009i.md`）。****R5b 亦于 2026-12-11 完成（`b334e0f`，见 `03-design-OP-009j.md`）；R1–R5 修复批次全部完成，剩余为真机/EMU 补做项（`09-device-pending.md`）。**离线批首个 OP-025（构建期硬约束）亦于 2026-12-11 完成（`9aac045`，见 `03-design-OP-025.md` §8）：C++ 目标构建期强制 `-fno-exceptions/-fno-rtti`、去未引用 `-lrdimon`，`sys` −692 B。**
 
 ---
 
@@ -171,3 +171,10 @@
 - **P3-2（Key Ovf 永不递增）**：`keyboard_up.c` 键队列发送改非阻塞（超时 0），满队列丢键且 `Ovf` 真实计数；真机连按/长按验证 D-29。**P3-9**：`draw_bmp`/GBK 字形置脏行数 −1（`UICore.h:235`/`:335`）。
 - **C4-b 日程说明**：`op009j-r5b-c4b1`（增量二进制）KhiCAS 未启动、`c4b3`（clean 二进制但日程过紧）KhiCAS 控制台 t≈420 才出现而被忽略，均为无效日程；`c4b4`（620 s，`enter@195/270` 兜底、`shift@490`+`esc@491` 退出）在同一 clean 二进制上 PASS（串口 229 行 `KhiCAS STACK ADDR`、930/963 行 `Quit:`、恢复 0.001462）。退出瞬间 `WaitTO:3 Abandon:3` 为仍处挂起的 flush 按 R4 设计丢弃，桌面整屏重绘恢复。
 
+
+## 13. 离线批（2026-12-11）：OP-025 构建期硬约束
+
+- **动机**：AGENTS.md 的「禁止 C++ 异常/RTTI」此前只是注释（`System/CMakeLists.txt:73` 的 `#-fno-exceptions`），实际按默认开启异常/RTTI 编译；`System/applications/user/khicas/CMakeLists.txt` 的 `khicas_lib` 连注释都没有。链接行残留未被引用的 `-lrdimon`（`System/CMakeLists.txt:79`）。
+- **修复**：sys.elf 与 `khicas_lib` 的编译选项加 `$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>`（生成器表达式只作用于 C++，避免对 28 个 C 文件传 C++ 专属选项产生告警）；链接行去掉 `-lrdimon`。
+- **证据**：clean build **0 error / 9 warning（=基线）**；`sys` 5,278,396→**5,277,704（−692 B）**、.ARM.exidx/.extab −652 B（余量来自预编译 `Libs/*.libcpp`，无法重编）；用同一批对象分别含/去 `-lrdimon` 重链，两个 ELF **sha256 均为 `533f74a4…`**（librdimon.a 零贡献）；`nm -u` 无 semihosting 符号。
+- **门禁**：EMU-02 `op025-final1` PASS；EMU-03 `op025-golden1`（t=200/230 0.0000）PASS；C4-b `op025-c4b2` PASS（800 s、进/出 KhiCAS、恢复帧 0.001462=OP-009d 基线）。首次 C4-b `op025-c4b1`（620 s 日程）因 KhiCAS 启动晚于退出按键而无效，已用重复 enter + 延后退出规避。
