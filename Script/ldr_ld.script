@@ -14,7 +14,7 @@ SECTIONS
 	}
 	
 	.text :	{
-		*(.text)
+		*(.text .text.*)
 	}
 	
 
@@ -22,7 +22,7 @@ SECTIONS
 	
 	.data : 
 	{
-		*(.data) 
+		*(.data .data.*) 
 	}
 	
 	__data_end__ = .;
@@ -30,11 +30,24 @@ SECTIONS
 
 	.rodata : 
 	{
-		*(.rodata) 
+		*(.rodata .rodata.*) 
 	}
 
 
   
+
+	/* OP-027: place the unwind tables explicitly so they can never land as orphans. */
+	.ARM.extab :
+	{
+		*(.ARM.extab* .gnu.linkonce.armextab.*)
+	}
+
+	.ARM.exidx :
+	{
+		__exidx_start = .;
+		*(.ARM.exidx* .gnu.linkonce.armexidx.*)
+		__exidx_end = .;
+	}
 
   .bss  ALIGN(4) :
   {
@@ -53,4 +66,9 @@ SECTIONS
 	
 	__HEAP_START = .;
 
+	/* OP-027: link-time contract for the boot image layout. */
+	ASSERT(_init == 0x00000000, "OP-027: loader _init must stay at address 0")
+	ASSERT(__data_start__ <= __data_end__, "OP-027: loader data range is inverted")
+	ASSERT(__bss_end <= __HEAP_START, "OP-027: loader heap overlaps bss")
+	ASSERT(__HEAP_START <= 0x00080000, "OP-027: loader image exceeds the 512 KiB on-chip SRAM")
 }

@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.16)
 project(ExistOS-OSLoader VERSION 0.1.0.1)
 
 
-add_link_options(-T ${CMAKE_SOURCE_DIR}/Script/ldr_ld.script -Wl,--gc-sections)
+add_link_options(-T ${CMAKE_SOURCE_DIR}/Script/ldr_ld.script -Wl,--gc-sections -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/rom.map)
 
 SET(CMAKE_EXE_LINKER_FLAGS "-static")
 set(CMAKE_BUILD_TYPE "MinSizeRel") 
