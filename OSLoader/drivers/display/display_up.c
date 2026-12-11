@@ -83,6 +83,24 @@ static inline bool disp_wait_done_owned(uint32_t *pars) {
     return false;
 }
 
+#define DISP_PANEL_MAX_X 255u
+#define DISP_PANEL_MAX_Y 128u
+#define DISP_MAX_PUT_STR_CHARS 32u
+
+/* OP-015: validate a rectangle against the logical panel (x 0..255, y 0..128). */
+static inline bool disp_rect_in_panel(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) {
+    return (x0 <= x1) && (y0 <= y1) && (x1 <= DISP_PANEL_MAX_X) && (y1 <= DISP_PANEL_MAX_Y);
+}
+
+/* OP-015: map a printable ASCII char to a glyph index; reject everything outside 0x20..0x7E. */
+static inline bool disp_glyph_index(char c, uint32_t *index) {
+    if ((c < 0x20) || (c > 0x7E)) {
+        return false;
+    }
+    *index = (uint32_t)c - 0x20u;
+    return true;
+}
+
 /* Non-blocking enqueue; on failure caller frees its pars and returns. */
 static inline bool disp_send(DisplayOpaQueue_t *opa) {
     if (xQueueSend(DisplayOpaQueue, opa, pdMS_TO_TICKS(DISP_SEND_TIMEOUT_MS)) != pdTRUE) {
@@ -102,6 +120,9 @@ void DisplayClean(void) {
 }
 
 static bool DisplayReadAreaInternal(uint32_t x_start, uint32_t y_start, uint32_t x_end, uint32_t y_end, uint8_t *buf, bool block) {
+    if (!disp_rect_in_panel(x_start, y_start, x_end, y_end)) {
+        return false;
+    }
     if ((x_end - x_start + 1) * (y_end - y_start + 1) > 4096) {
         return false;
     }
@@ -143,6 +164,10 @@ bool DisplayReadArea(uint32_t x_start, uint32_t y_start, uint32_t x_end, uint32_
 }
 
 bool DisplayFlushArea(uint32_t x_start, uint32_t y_start, uint32_t x_end, uint32_t y_end, uint8_t *buf, bool block) {
+    if (!disp_rect_in_panel(x_start, y_start, x_end, y_end)) {
+        g_disp_drop_cnt++;
+        return false;
+    }
     /* OP-009c: gate asynchronous ops only. A blocking op is synchronous with the
      * guest SWI (llapi.c 同步 flush) and cannot outlive a suspend, so gating it
      * only dropped every KhiCAS flush (OP-009b regression: Drops 0->33401). */
@@ -200,15 +225,35 @@ void DisplayPutChar(uint32_t x, uint32_t y, char c, uint8_t fg, uint8_t bg, uint
 }
 
 bool DisplayPutStr(uint32_t x, uint32_t y, char *s, uint8_t fg, uint8_t bg, uint8_t fontSize) {
+    if (s == NULL) {
+        return false;
+    }
+    if ((x > DISP_PANEL_MAX_X) || (y > DISP_PANEL_MAX_Y) || (fontSize == 0)) {
+        return false;
+    }
+
+    uint32_t max_chars = (DISP_PANEL_MAX_X + 1u - x) / 8u;
+    if (max_chars > DISP_MAX_PUT_STR_CHARS) {
+        max_chars = DISP_MAX_PUT_STR_CHARS;
+    }
+    uint32_t len = (uint32_t)strlen(s);
+    if (len > max_chars) {
+        len = max_chars;
+    }
+    if (len == 0) {
+        return true;
+    }
+
     DisplayOpaQueue_t opa;
     uint32_t *pars = pvPortMalloc(6 * sizeof(uint32_t));
-    char *str = pvPortMalloc(strlen(s) + 1);
+    char *str = pvPortMalloc(len + 1u);
     if (!pars || !str) {
         vPortFree(pars);
         vPortFree(str);
         return false;
     }
-    strcpy(str, s);
+    memcpy(str, s, len);
+    str[len] = 0;
 
     pars[0] = x;
     pars[1] = y;
@@ -283,7 +328,9 @@ void DisplayBoxBlock(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint8_t
         vPortFree(pars);
         return;
     }
-    disp_wait_done();
+    if (!disp_wait_done()) {
+        INFO("Display: box wait timeout\n");
+    }
 }
 
 void DisplayBox(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint8_t c) {
@@ -325,7 +372,9 @@ void DisplayFillBoxBlock(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uin
         vPortFree(pars);
         return;
     }
-    disp_wait_done();
+    if (!disp_wait_done()) {
+        INFO("Display: box wait timeout\n");
+    }
 }
 
 void DisplayFillBox(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint8_t c) {
@@ -393,18 +442,29 @@ void DisplaySetIndicate(int Indicate, int batInd) {
 }
 
 static void innerDispHLine(uint32_t x0, uint32_t x1, uint32_t y, uint8_t c) {
-    if (x1 < x0) {
+    if (!disp_rect_in_panel(x0, y, x1, y)) {
         return;
     }
-    uint8_t *buf = pvPortMalloc(x1 - x0 + 1);
-    memset(buf, c, x1 - x0 + 1);
+    uint32_t len = x1 - x0 + 1;
+    uint8_t *buf = pvPortMalloc(len);
+    if (!buf) {
+        return;
+    }
+    memset(buf, c, len);
     portDispFlushAreaBuf(x0, y, x1, y, buf);
     vPortFree(buf);
 }
 
 static void innerDispVLine(uint32_t y0, uint32_t y1, uint32_t x, uint8_t c) {
-    uint8_t *buf = pvPortMalloc(y1 - y0 + 1);
-    memset(buf, c, y1 - y0 + 1);
+    if (!disp_rect_in_panel(x, y0, x, y1)) {
+        return;
+    }
+    uint32_t len = y1 - y0 + 1;
+    uint8_t *buf = pvPortMalloc(len);
+    if (!buf) {
+        return;
+    }
+    memset(buf, c, len);
     portDispFlushAreaBuf(x, y0, x, y1, buf);
     vPortFree(buf);
 }
@@ -487,31 +547,45 @@ void DisplayTask() {
             break;
             case DISPOPA_PUT_CHAR: {
                 if (curOpa.parNum != 6) {
+                    if (curOpa.pars) {
+                        vPortFree(curOpa.pars);
+                    }
                     break;
                 }
                 uint32_t x = curOpa.pars[0];
                 uint32_t y = curOpa.pars[1];
-                char c = curOpa.pars[2];
+                char c = (char)curOpa.pars[2];
                 uint8_t fg = curOpa.pars[3];
                 uint8_t bg = curOpa.pars[4];
                 uint8_t fontSize = curOpa.pars[5];
 
-                uint32_t n = c - ' ';
-                uint8_t *p = &Ascii1608[fontSize * n];
-                uint8_t *buf = pvPortMalloc(8 * fontSize);
-                for (int y = 0; y < fontSize; y++) {
-                    for (int x = 0; x < 8; x++) {
-                        buf[8 * y + x] = ((p[y] >> (7 - x)) & 1) ? fg : bg;
+                uint32_t n;
+                if ((fontSize < 1u) || (fontSize > 16u) ||
+                    (!disp_rect_in_panel(x, y, x + 7u, y + fontSize - 1u)) ||
+                    (!disp_glyph_index(c, &n))) {
+                    vPortFree(curOpa.pars);
+                    break;
+                }
+                uint8_t *p = &Ascii1608[16u * n];
+                uint8_t *buf = pvPortMalloc(8u * fontSize);
+                if (!buf) {
+                    vPortFree(curOpa.pars);
+                    break;
+                }
+                for (uint32_t row = 0; row < fontSize; row++) {
+                    for (uint32_t col = 0; col < 8u; col++) {
+                        buf[8u * row + col] = ((p[row] >> (7u - col)) & 1u) ? fg : bg;
                     }
                 }
-                portDispFlushAreaBuf(x, y, x + (8 - 1), y + (fontSize - 1), buf);
+                portDispFlushAreaBuf(x, y, x + 7u, y + fontSize - 1u, buf);
                 vPortFree(buf);
                 vPortFree(curOpa.pars);
-            }
-
-            break;
+            } break;
             case DISPOPA_PUT_STR: {
                 if (curOpa.parNum != 6) {
+                    if (curOpa.pars) {
+                        vPortFree(curOpa.pars);
+                    }
                     break;
                 }
                 uint32_t x = curOpa.pars[0];
@@ -521,36 +595,54 @@ void DisplayTask() {
                 uint8_t bg = curOpa.pars[4];
                 uint8_t fontSize = curOpa.pars[5];
 
-                uint32_t str_len = strlen(s);
-                uint8_t *font;
-                uint32_t fontWidth;
-                // if(fontSize == 16)
-                {
-                    font = Ascii1608;
-                    fontWidth = 8;
-                }
-                // else
-                {
-                    // font = Ascii1206;
-                    // fontWidth = 7;
+                if ((s == NULL) || (fontSize < 1u) || (fontSize > 16u) ||
+                    (x > DISP_PANEL_MAX_X) || (y > DISP_PANEL_MAX_Y) ||
+                    ((y + fontSize - 1u) > DISP_PANEL_MAX_Y)) {
+                    if (s) {
+                        vPortFree(s);
+                    }
+                    vPortFree(curOpa.pars);
+                    break;
                 }
 
-                uint8_t *buf = pvPortMalloc(8 * str_len * fontSize);
-                uint32_t x0 = 0;
-                for (int n = 0; n < str_len; n++) {
-                    char c = s[n];
-                    uint32_t ch = c - ' ';
-                    uint8_t *p = &font[fontSize * ch];
-                    for (int y_ = 0; y_ < fontSize; y_++) {
-                        for (int x_ = x0; x_ < x0 + 8; x_++) {
-                            buf[fontWidth * str_len * y_ + x_] = ((p[y_] >> (7 - (x_ - x0))) & 1) ? fg : bg;
+                uint32_t max_chars = (DISP_PANEL_MAX_X + 1u - x) / 8u;
+                if (max_chars > DISP_MAX_PUT_STR_CHARS) {
+                    max_chars = DISP_MAX_PUT_STR_CHARS;
+                }
+                uint32_t str_len = (uint32_t)strlen(s);
+                if (str_len > max_chars) {
+                    str_len = max_chars;
+                }
+                if (str_len == 0) {
+                    vPortFree(s);
+                    vPortFree(curOpa.pars);
+                    break;
+                }
+
+                uint8_t *font = Ascii1608;
+                uint32_t fontWidth = 8u;
+                uint32_t buf_size = fontWidth * str_len * fontSize;
+                uint8_t *buf = pvPortMalloc(buf_size);
+                if (!buf) {
+                    vPortFree(s);
+                    vPortFree(curOpa.pars);
+                    break;
+                }
+                memset(buf, 0, buf_size);
+                for (uint32_t n = 0; n < str_len; n++) {
+                    uint32_t ch;
+                    if (!disp_glyph_index(s[n], &ch)) {
+                        ch = 0;
+                    }
+                    uint8_t *p = &font[16u * ch];
+                    for (uint32_t row = 0; row < fontSize; row++) {
+                        for (uint32_t col = 0; col < fontWidth; col++) {
+                            buf[fontWidth * str_len * row + n * fontWidth + col] =
+                                ((p[row] >> (7u - col)) & 1u) ? fg : bg;
                         }
                     }
-                    x0 += fontWidth;
                 }
-
-                portDispFlushAreaBuf(x, y, x + fontWidth * str_len - 1, y + (fontSize - 1), buf);
-
+                portDispFlushAreaBuf(x, y, x + fontWidth * str_len - 1u, y + fontSize - 1u, buf);
                 vPortFree(buf);
                 vPortFree(curOpa.pars);
                 vPortFree(s);
@@ -671,6 +763,9 @@ void DisplayTask() {
             } break;
             */
             default:
+                if (curOpa.pars) {
+                    vPortFree(curOpa.pars);
+                }
                 break;
             }
 
