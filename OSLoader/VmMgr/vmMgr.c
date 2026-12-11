@@ -95,6 +95,20 @@ uint8_t *CachePageVRAM = &CachePageTotal[PAGE_SIZE * NUM_CACHEPAGE_VROM];
 uint8_t ZRAM[ZRAM_SIZE] __attribute__((aligned(4))); /* OP-010b: TLSF 仅保证 word 对齐 */
 
 uint32_t ZRAMAddress_Tab[ZRAM_COMPRESSED_SIZE / 1024];
+
+/* OP-026: the compressed ZRAM capacity is exactly the logical memory size the
+   guest is told about through LL_SWI_MEM_PHY_INFO.  Keep it in sync with
+   include/MemLayout.h. */
+_Static_assert(ZRAM_COMPRESSED_SIZE == (int)GUEST_RAM_LOGICAL_SIZE,
+               "OP-026: ZRAM capacity must equal guest logical RAM");
+_Static_assert((ZRAM_COMPRESSED_SIZE / PAGE_SIZE) == (int)GUEST_RAM_LOGICAL_PAGES,
+               "OP-026: ZRAM page count must equal guest logical pages");
+_Static_assert(HEAP_END == LDR_HEAP_END,
+               "OP-026: loader HEAP_END must match include/MemLayout.h");
+_Static_assert(VM_RAM_BASE == GUEST_RAM_BASE,
+               "OP-026: loader and guest disagree on the guest RAM base");
+_Static_assert(GUEST_RAM_LOGICAL_END <= (VM_RAM_BASE + VM_RAM_SIZE),
+               "OP-026: logical RAM exceeds the loader's mapped VA window");
 static CachePageInfo_t CachePageInfoVROM[NUM_CACHEPAGE_VROM];
 static CachePageInfo_t CachePageInfoVRAM[NUM_CACHEPAGE_VRAM];
 

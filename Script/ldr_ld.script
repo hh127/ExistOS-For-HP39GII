@@ -71,4 +71,7 @@ SECTIONS
 	ASSERT(__data_start__ <= __data_end__, "OP-027: loader data range is inverted")
 	ASSERT(__bss_end <= __HEAP_START, "OP-027: loader heap overlaps bss")
 	ASSERT(__HEAP_START <= 0x00080000, "OP-027: loader image exceeds the 512 KiB on-chip SRAM")
+	/* OP-026: mirror of HEAP_END in include/MemLayout.h; the loader heap must
+	   not grow into the fixed processor mode stacks at the top of SRAM. */
+	ASSERT(__HEAP_START <= 0x0007EDFC, "OP-026: loader heap reaches the fixed mode stacks (HEAP_END)")
 }

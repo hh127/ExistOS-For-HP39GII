@@ -1,11 +1,14 @@
 
 #include "FreeRTOSConfig.h"
 
+/* OP-026: SRAM/heap layout constants live in include/MemLayout.h. */
+#include "MemLayout.h"
+
 #define VERSION     "0.2.0"
 
 
-#define MEMORY_BASE     (0)
-#define MEMORY_SIZE     (512*1024)
+#define MEMORY_BASE     (LDR_RAM_BASE)
+#define MEMORY_SIZE     (LDR_RAM_SIZE)
 
 #define SYS_LOG_BUFSIZE    (512)
 #define CDC_PATH_LOADER  0
@@ -21,7 +24,7 @@
 #define SYS_STACK_ADDR      (SVC_STACK_ADDR - 0x400)
 
 
-#define HEAP_END        (SYS_STACK_ADDR - 0x200)
+#define HEAP_END        (SYS_STACK_ADDR - LDR_HEAP_RESERVE)
 
 
 #define SEG_SIZE            1048576
@@ -49,7 +52,7 @@
                     #define NUM_CACHEPAGE_VROM             ( 128 ) /* OP-007: 160->128, 32 pages freed for binBuf */  
                     #define NUM_CACHEPAGE_VRAM             ( 40 ) 
                     #define ZRAM_SIZE                      ( (TOTAL_MEM_PAGE - NUM_CACHEPAGE_VROM - NUM_CACHEPAGE_VRAM) * 1024 ) 
-                    #define ZRAM_COMPRESSED_SIZE           (int)( ZRAM_SIZE * 3 ) // (Assume that the compression ratio is 0.33)
+                    #define ZRAM_COMPRESSED_SIZE           ( (int)GUEST_RAM_LOGICAL_SIZE ) /* OP-026: 276 KiB logical RAM, see include/MemLayout.h */
                 #else 
                     #define NUM_CACHEPAGE_VROM             ( 64 )  
                     #define NUM_CACHEPAGE_VRAM             ( 64 ) 

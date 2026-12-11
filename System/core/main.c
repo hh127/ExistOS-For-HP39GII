@@ -35,6 +35,17 @@ uint32_t SwapMemorySize = 0;
 uint32_t TotalAllocatableSize = BASIC_RAM_SIZE;
 bool MemorySwapEnable = false;
 
+/* OP-026: the loader reports the ZRAM-backed logical RAM size through
+   LL_SWI_MEM_PHY_INFO.  Never let the guest heap believe in more memory than
+   the host can actually back. */
+static void clampOnChipMemorySize(void) {
+    if (OnChipMemorySize > GUEST_RAM_LOGICAL_SIZE) {
+        printf("HEAP: loader reported %lu KiB > logical %u KiB, clamped.\n",
+               (unsigned long)(OnChipMemorySize / 1024), (unsigned)(GUEST_RAM_LOGICAL_SIZE / 1024));
+        OnChipMemorySize = GUEST_RAM_LOGICAL_SIZE;
+    }
+}
+
 void enableMemSwap(bool enable) {
     MemorySwapEnable = enable;
     ll_mem_swap_enable(enable);
@@ -226,6 +237,7 @@ void main() {
     if (memsz > OnChipMemorySize) {
         OnChipMemorySize = memsz;
     }
+    clampOnChipMemorySize();
 
     VROMLoader_Initialize();
 
@@ -238,6 +250,7 @@ void main() {
     if (total_comp > OnChipMemorySize) {
         OnChipMemorySize = total_comp;
     }
+    clampOnChipMemorySize();
     SwapMemorySize = ll_mem_swap_size();
     TotalAllocatableSize = OnChipMemorySize + SwapMemorySize;
 

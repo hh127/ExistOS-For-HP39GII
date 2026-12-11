@@ -30,6 +30,25 @@ static void *heap = NULL;
 extern uint32_t SwapMemorySize;
 extern bool MemorySwapEnable;
 extern uint32_t OnChipMemorySize;
+
+/* OP-026: hard upper bound of the guest heap.  OnChipMemorySize is reported by
+   the loader at runtime (LL_SWI_MEM_PHY_INFO); clamp it to the ZRAM-backed
+   logical RAM size so a future loader change can never make _sbrk hand out
+   addresses the host does not actually back. */
+static uint32_t heap_phy_end(void) {
+    uint32_t end = RAM_BASE + OnChipMemorySize;
+    if (end > GUEST_RAM_LOGICAL_END) {
+        end = GUEST_RAM_LOGICAL_END;
+    }
+    return end;
+}
+
+static uint32_t heap_swap_end(void) {
+    return heap_phy_end() + SwapMemorySize;
+}
+
+_Static_assert(GUEST_RAM_LOGICAL_END - GUEST_RAM_BASE == GUEST_RAM_LOGICAL_SIZE,
+               "OP-026: logical RAM end does not match its size");
 static int cur_heap_loc = 0;
 caddr_t _sbrk(uint32_t incr) {
 
@@ -40,9 +59,9 @@ caddr_t _sbrk(uint32_t incr) {
     prev_heap = heap;
 
     if (cur_heap_loc == 0) {
-        if (((uint32_t)heap + incr) > RAM_BASE + OnChipMemorySize) {
+        if (((uint32_t)heap + incr) > heap_phy_end()) {
             if (MemorySwapEnable) {
-                heap = (void *)(RAM_BASE + OnChipMemorySize);
+                heap = (void *)(heap_phy_end());
                 cur_heap_loc = 1;
                 prev_heap = heap;
                 heap += incr;
@@ -59,7 +78,7 @@ caddr_t _sbrk(uint32_t incr) {
         }
     } else if (cur_heap_loc == 1) {
 
-        if (((uint32_t)heap + incr) > RAM_BASE + OnChipMemorySize + SwapMemorySize) {
+        if (((uint32_t)heap + incr) > heap_swap_end()) {
             ll_put_str("SWAP HEAP NOMEM !\n");
             errno = ENOMEM;
             goto fail;
@@ -75,16 +94,16 @@ fail:
 }
 
 size_t getOnChipHeapAllocated() {
-    if ((uint32_t)heap > RAM_BASE + OnChipMemorySize) {
-        return OnChipMemorySize;
+    if ((uint32_t)heap > heap_phy_end()) {
+        return heap_phy_end() - RAM_BASE;
     } else {
         return (uint32_t)heap - ((uint32_t)&__HEAP_START);
     }
 }
 
 size_t getSwapMemHeapAllocated() {
-    if ((uint32_t)heap > RAM_BASE + OnChipMemorySize) {
-        return (uint32_t)heap - RAM_BASE - OnChipMemorySize;
+    if ((uint32_t)heap > heap_phy_end()) {
+        return (uint32_t)heap - heap_phy_end();
 
     } else {
         return 0;

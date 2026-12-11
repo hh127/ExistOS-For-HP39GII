@@ -118,6 +118,10 @@ SECTIONS
 	ASSERT(_ebss <= SYSTEM_STACK, "OP-027: system stack overlaps bss")
 	ASSERT(SYSTEM_STACK <= __HEAP_START, "OP-027: heap overlaps the system stack")
 	ASSERT(__HEAP_START <= 0x02036000, "OP-027: sys RAM image exceeds vmRAM (200 KiB)")
+	/* OP-026: the VM RAM window must end at VM_RAM_STATIC_END and the heap must
+	   start below the ZRAM-backed logical RAM end (include/MemLayout.h). */
+	ASSERT(ORIGIN(vmRAM) + LENGTH(vmRAM) == 0x02036000, "OP-026: vmRAM window must end at VM_RAM_STATIC_END (0x02036000)")
+	ASSERT(__HEAP_START < 0x02045000, "OP-026: heap start exceeds logical RAM end (0x02045000)")
 	
 
 }
