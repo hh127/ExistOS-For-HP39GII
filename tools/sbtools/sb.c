@@ -504,7 +504,10 @@ enum sb_error_t sb_write_file(struct sb_file_t *sb, const char *filename, void *
     if(cnt != 1)
         printf(GREY, "Write error: %m\n");
     free(buf);
-    fclose(fd);
+    /* OP-028: fclose flushes buffered data; a failure here means the image on
+     * disk is short even though fwrite succeeded. */
+    if(fclose(fd) != 0)
+        cnt = 0;
     if(cnt != 1)
         return SB_WRITE_ERROR;
 

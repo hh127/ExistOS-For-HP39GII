@@ -146,6 +146,16 @@ message(FATAL_ERROR "Please build tools/sbtools first")
 endif(EXISTS ${CMAKE_SOURCE_DIR}/tools/sbtools/elftosb)
 endif()
 
+# OP-028: fail the build when the SB image is missing or malformed instead of
+# silently producing a bootable-looking but unusable artifact.
+add_custom_target(verify_osloader_sb ALL
+    COMMAND ${CMAKE_COMMAND} -DSB_FILE=${CMAKE_CURRENT_BINARY_DIR}/OSLoader.sb
+            -P ${CMAKE_SOURCE_DIR}/Script/verify_sb.cmake
+    DEPENDS OSLoader.sb
+    COMMENT "Verify OSLoader.sb (signature/image_size/sections)"
+    VERBATIM
+    )
+
 add_custom_target(
     edb_flash_loader 
     COMMAND ${CMAKE_SOURCE_DIR}/tools/edb -r -s -f ${CMAKE_CURRENT_BINARY_DIR}/OSLoader.sb 1408 b
