@@ -52,8 +52,8 @@ add_executable(sys.elf ${SYS_SRCS})
 set(LINKER_SCRIPT 
 ${CMAKE_SOURCE_DIR}/Script/sys_ld.script
 )
-set(LINKER_FLAGS "SHELL:-T${LINKER_SCRIPT} -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/sys.map -Wl,--wrap=malloc -Wl,--wrap=free")
-#-Wl,--gc-sections  
+set(LINKER_FLAGS "SHELL:-T${LINKER_SCRIPT} -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/sys.map -Wl,--wrap=malloc -Wl,--wrap=free -Wl,--gc-sections")
+# OP-037: --gc-sections enabled in LINKER_FLAGS above (with -ffunction-sections/-fdata-sections)
 target_link_options(sys.elf PRIVATE ${LINKER_FLAGS}) 
 
  
@@ -67,7 +67,7 @@ target_compile_options(tjpgd PRIVATE -mtune=arm926ej-s -mcpu=arm926ej-s -mlittle
 target_compile_options(sys.elf PRIVATE -mtune=arm926ej-s -mcpu=arm926ej-s -mlittle-endian -mfloat-abi=soft -marm
 -Os -pipe 
 -DHP39
-#-ffunction-sections -fno-strict-aliasing -fomit-frame-pointer
+-ffunction-sections -fdata-sections
 #-fcommon -fno-strict-aliasing -fomit-frame-pointer
 #-fpermissive  -fdata-sections
 $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>

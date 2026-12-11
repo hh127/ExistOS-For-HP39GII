@@ -12,13 +12,13 @@ SECTIONS
 
 	.init.text :
 	{ 
-		*(.init)
+		KEEP(*(.init))
 
 	} >vmROM
 
 	.sysinfo.data :
 	{ 
-		*(.sysinfo.data)
+		KEEP(*(.sysinfo .sysinfo.data))
 
 	} >vmROM
 
@@ -31,7 +31,7 @@ SECTIONS
 */
 	.init.data :
 	{
-		*(.init.data)
+		KEEP(*(.init.data))
 	} >vmROM
 	
  	.fini_array    :
