@@ -109,6 +109,11 @@ _Static_assert(VM_RAM_BASE == GUEST_RAM_BASE,
                "OP-026: loader and guest disagree on the guest RAM base");
 _Static_assert(GUEST_RAM_LOGICAL_END <= (VM_RAM_BASE + VM_RAM_SIZE),
                "OP-026: logical RAM exceeds the loader's mapped VA window");
+/* OP-012: swap/VRAM 回写扇区上界必须整体落在 FTL 数据区之前（扇区口径，见 SystemConfig.h）。 */
+_Static_assert((ZRAM_SWAP_SECTOR_BASE + (VM_RAM_SIZE / 2048)) <= FLASH_FTL_DATA_SECTOR,
+               "OP-012: swap region overlaps the FTL data area");
+_Static_assert((ZRAM_COMPRESSED_SIZE / 2048) <= (VM_RAM_SIZE / 2048),
+               "OP-012: compressed backing exceeds the VRAM partition");
 static CachePageInfo_t CachePageInfoVROM[NUM_CACHEPAGE_VROM];
 static CachePageInfo_t CachePageInfoVRAM[NUM_CACHEPAGE_VRAM];
 
@@ -418,6 +423,10 @@ static inline void zram_sample_peak_used(void) {
 /* OP-010: 池满回退——把整页写回保留 swap 扇区。
  * 先写后释放：FTL 写成功前旧压缩块必须保留；失败返回 -4，槽位与脏位不变。 */
 static inline int zram_swap_overflow(CachePageInfo_t *cache_page, uint32_t ind, uint32_t old_slot) {
+    /* OP-012: 防御性边界——swap 回写扇区必须落在 FTL 数据区之前，绝不覆写 FS 数据区。 */
+    if (cache_page->onSector >= (uint32_t)FLASH_FTL_DATA_SECTOR) {
+        return -4;
+    }
     uint32_t old = old_slot & ZRAM_SLOT_MASK;
     if (FTL_ReadSector(cache_page->onSector, 1, (uint8_t *)compress_buffer) != 0) {
         return -4;
@@ -943,6 +952,12 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
                         if ((zram_ind < (ZRAM_COMPRESSED_SIZE / PAGE_SIZE))) {
                             uint32_t slot = ZRAMAddress_Tab[zram_ind];
                             if (slot == ZRAM_SLOT_SWAP) {
+                                /* OP-012: 回读前同样校验扇区上界，越界按 swap I/O 错误处理（不读 FS 数据区）。 */
+                                if (CachePageVRAMCur->onSector >= (uint32_t)FLASH_FTL_DATA_SECTOR) {
+                                    currentFault.FSR = FSR_SWAP_IO_ERR;
+                                    pagefault_fail(&currentFault, "SWAP SECTOR OUT OF RANGE");
+                                    break;
+                                }
                                 /* OP-010: 池满溢出的页，按保留 swap 扇区读回；FTL 错误不再静默 */
 #if OP039_ENABLE
                                 g_swap_in_cnt++;

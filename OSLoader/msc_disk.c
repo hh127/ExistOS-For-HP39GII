@@ -219,7 +219,11 @@ void tud_msc_capacity_cb(uint8_t lun, uint32_t *block_count, uint16_t *block_siz
         break;
     case MSC_CONF_SYS_DATA:
     #ifndef RAW_FLASH_ACCESS
-        *block_count = FTL_GetSectorCount() - FLASH_FTL_DATA_SECTOR;
+        /* OP-012: FTL 容量不足保留区时负差值会以 uint32 巨量上报给主机；clamp 为 0。 */
+        {
+            int sectors = FTL_GetSectorCount() - FLASH_FTL_DATA_SECTOR;
+            *block_count = (sectors > 0) ? (uint32_t)sectors : 0u;
+        }
         *block_size = FTL_GetSectorSize();
         
        #else

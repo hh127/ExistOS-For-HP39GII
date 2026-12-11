@@ -154,9 +154,12 @@
 #ifndef ZRAM_SWAP_OVERFLOW
 #define ZRAM_SWAP_OVERFLOW      (1)          /* 池满溢出到保留 swap 扇区 */
 #endif
-/* swap 溢出扇区 = guest 物理页号（VRAM 分区 PartStartSector=0），上界须在 FTL 数据区之前 */
+/* OP-012: swap 溢出区按 FTL 扇区（2 KB）回写（vmMgr.c: onSector = offset/2048），
+ * 上界必须用扇区口径；改前用 VM_RAM_SIZE/PAGE_SIZE（guest 页数）比较
+ * FLASH_FTL_DATA_SECTOR（扇区数）：USE_TINY_PAGE=0（PAGE_SIZE=4096）配置下
+ * 页数只有扇区数一半，guest RAM 扩展时会漏判越界。 */
 #define ZRAM_SWAP_SECTOR_BASE   (0)
-#if (ZRAM_SWAP_SECTOR_BASE + (VM_RAM_SIZE / PAGE_SIZE)) > FLASH_FTL_DATA_SECTOR
+#if (ZRAM_SWAP_SECTOR_BASE + (VM_RAM_SIZE / 2048)) > FLASH_FTL_DATA_SECTOR
 #error "swap overflow region overlaps FTL data area (see OP-012)"
 #endif
 

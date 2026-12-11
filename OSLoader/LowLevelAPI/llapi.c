@@ -577,6 +577,13 @@ void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
                 uint32_t spage = currentCall.para0;
                 uint32_t pages = currentCall.para1;
                 uint32_t *buffer = (uint32_t *)currentCall.para2;
+                /* OP-012: 只允许访问 FTL 数据区 [FLASH_FTL_DATA_SECTOR, FTL capacity)；
+                 * spage/pages 越界或回绕时直接返回 -1，不把保留区（swap/系统图）当 FS 页读。 */
+                int limit = FTL_GetSectorCount() - FLASH_FTL_DATA_SECTOR;
+                if ((limit <= 0) || (spage >= (uint32_t)limit) || (pages > (uint32_t)limit - spage)) {
+                    *currentCall.pRet = -1;
+                    break;
+                }
                 if ((!vmMgr_checkAddressValid(currentCall.para2, PERM_R)) ||
                     (!vmMgr_checkAddressValid(currentCall.para2 + (currentCall.para1 + 1) * 2048 - 1, PERM_R))) {
                     break;
@@ -602,6 +609,12 @@ void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
                 uint32_t spage = currentCall.para0;
                 uint32_t pages = currentCall.para1;
                 uint32_t *buffer = (uint32_t *)currentCall.para2;
+                /* OP-012: 写路径同样限制在 FTL 数据区，防止 spage 回绕写入 swap/系统图保留扇区。 */
+                int limit = FTL_GetSectorCount() - FLASH_FTL_DATA_SECTOR;
+                if ((limit <= 0) || (spage >= (uint32_t)limit) || (pages > (uint32_t)limit - spage)) {
+                    *currentCall.pRet = -1;
+                    break;
+                }
                 if ((!vmMgr_checkAddressValid(currentCall.para2, PERM_R)) ||
                     (!vmMgr_checkAddressValid(currentCall.para2 + (currentCall.para1 + 1) * 2048 - 1, PERM_R))) {
                     break;
@@ -623,11 +636,18 @@ void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
             } break;
 
             case LL_SWI_FLASH_PAGE_TRIM: {
-                FTL_TrimSector(FLASH_FTL_DATA_SECTOR + currentCall.para0);
+                /* OP-012: para0 为数据区页号，未校验时超大值会回绕到保留区
+                 * （如 para0=0xFFFFF000 -> 扇区 0，trim 掉 swap/系统图保留扇区）。 */
+                int limit = FTL_GetSectorCount() - FLASH_FTL_DATA_SECTOR;
+                if ((limit > 0) && (currentCall.para0 < (uint32_t)limit)) {
+                    FTL_TrimSector(FLASH_FTL_DATA_SECTOR + currentCall.para0);
+                }
             } break;
 
             case LL_SWI_FLASH_PAGE_NUM: {
-                *currentCall.pRet = FTL_GetSectorCount() - FLASH_FTL_DATA_SECTOR;
+                /* OP-012: 容量小于保留区时返回 0，不把负差值透给 guest。 */
+                int limit = FTL_GetSectorCount() - FLASH_FTL_DATA_SECTOR;
+                *currentCall.pRet = (limit > 0) ? limit : 0;
             } break;
 
             case LL_SWI_FLASH_PAGE_SIZE_B: {
