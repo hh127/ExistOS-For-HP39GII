@@ -23,6 +23,7 @@
 #include <time.h>
 #include <ctype.h>
 #include <stdarg.h>
+#include <string.h>
 #include "misc.h"
 
 bool g_debug = false;
@@ -43,6 +44,12 @@ void generate_random_data(void *buf, size_t sz)
 {
     size_t i = 0;
     unsigned char* p = (unsigned char*)buf;
+    /* OP-038: reproducible builds must not embed host random data */
+    if(getenv("SOURCE_DATE_EPOCH") != NULL)
+    {
+        memset(p, 0, sz);
+        return;
+    }
     while(i++ < sz)
         *p++ = rand();
 }

@@ -147,13 +147,17 @@ static void compute_sb_offsets(struct sb_file_t *sb, void *u, generic_printf_t c
 
 uint64_t sb_generate_timestamp(void)
 {
-    struct tm tm_base;
-    memset(&tm_base, 0, sizeof(tm_base));
-    /* 2000/1/1 0:00:00 */
-    tm_base.tm_mday = 1;
-    tm_base.tm_year = 100;
-    time_t t = time(NULL) - mktime(&tm_base);
-    return (uint64_t)t * 1000000L;
+    /* OP-038: seconds from 2000-01-01T00:00:00Z (UTC, no local time zone) */
+    const time_t ns_epoch = 946684800;
+    const char *sde = getenv("SOURCE_DATE_EPOCH");
+    time_t now;
+    if(sde != NULL && *sde != 0)
+        now = (time_t)strtoull(sde, NULL, 10);
+    else
+        now = time(NULL);
+    if(now < ns_epoch)
+        now = ns_epoch;
+    return (uint64_t)(now - ns_epoch) * 1000000L;
 }
 
 static uint16_t swap16(uint16_t t)

@@ -91,8 +91,13 @@ ${CMAKE_SOURCE_DIR}/Libs/libgmp.libcpp
 khicas_lib
 )
 
-# build time in UTC ISO 8601
-FILE (WRITE ${CMAKE_BINARY_DIR}/timestamp.cmake "STRING(TIMESTAMP TIMEZ UTC)\n")
+# OP-038: build time in UTC ISO 8601. When SOURCE_DATE_EPOCH is defined the
+# stamp is pinned so repeated builds produce byte-identical binaries.
+FILE (WRITE ${CMAKE_BINARY_DIR}/timestamp.cmake "IF(DEFINED ENV{SOURCE_DATE_EPOCH})\n")
+FILE (APPEND ${CMAKE_BINARY_DIR}/timestamp.cmake "  SET(TIMEZ \"Reproducible build (SOURCE_DATE_EPOCH=\$ENV{SOURCE_DATE_EPOCH})\")\n")
+FILE (APPEND ${CMAKE_BINARY_DIR}/timestamp.cmake "ELSE()\n")
+FILE (APPEND ${CMAKE_BINARY_DIR}/timestamp.cmake "  STRING(TIMESTAMP TIMEZ UTC)\n")
+FILE (APPEND ${CMAKE_BINARY_DIR}/timestamp.cmake "ENDIF()\n")
 FILE (APPEND ${CMAKE_BINARY_DIR}/timestamp.cmake "FILE(WRITE timestamp.h \"#ifndef TIMESTAMP_H\\n\")\n")
 FILE (APPEND ${CMAKE_BINARY_DIR}/timestamp.cmake "FILE(APPEND timestamp.h \"#define TIMESTAMP_H\\n\\n\")\n")
 FILE (APPEND ${CMAKE_BINARY_DIR}/timestamp.cmake "FILE(APPEND timestamp.h \"#define _TIMEZ_ \\\"\${TIMEZ}\\\"\\n\\n\")\n")
