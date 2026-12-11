@@ -7,6 +7,9 @@
 
 #include "SysConf.h"
 
+#include "FreeRTOS.h"
+#include "task.h"
+
 #if FS_TYPE == FS_FATFS
     #include "filesystem/fatfs/ff.h"
 #else
@@ -581,6 +584,32 @@ bool file_exists(const char * filename){
   return true;
 }
 
+#if FS_TYPE == FS_FATFS
+/* OP-035: coalesce redundant sync points inside one logical file operation.
+ * Bfile_WriteFile_OS used to call f_sync() after every write, so a save that issues N
+ * chunks paid N flush+journal commits. Pending bytes of the currently written handle are
+ * now flushed when they reach BF_SYNC_MAX_BYTES, when BF_SYNC_MAX_AGE_MS elapse before
+ * the next write to that handle, when the handle changes, or on close/delete.
+ * Bfile_CloseFile_OS remains the externally visible commit point. */
+#define BF_SYNC_MAX_BYTES 4096u
+#define BF_SYNC_MAX_AGE_MS 500u
+
+static FIL *bf_sync_fp = NULL;
+static uint32_t bf_sync_pending = 0;
+static TickType_t bf_sync_t0 = 0;
+
+static void bf_sync_flush(void) {
+    if ((bf_sync_fp != NULL) && (bf_sync_pending != 0)) {
+        FRESULT fr = f_sync(bf_sync_fp);
+        if (fr != FR_OK) {
+            printf("f_sync flush err:%d\n", (int)fr);
+        }
+    }
+    bf_sync_pending = 0;
+    bf_sync_t0 = xTaskGetTickCount();
+}
+#endif
+
 int Bfile_OpenFile_OS(unsigned short *pFile, int mode) {
     //path_replace((char *)pFile);
     char *c_path = (char *)pFile;
@@ -652,12 +681,17 @@ int Bfile_CreateFile(unsigned short *pFile, int size) {
     if(fr != FR_OK)
     {
         printf("Create 2:[%s]:err:%d,%d\n",c_path,fr,size);
+        f_close(handle);
         vPortFree(handle);
         return -1;
     }
 
-    f_sync(handle);
-    f_close(handle);
+    /* OP-035: f_close() already flushes internally (ff.c f_close calls f_sync), so the
+     * explicit f_sync() that used to sit here was a no-op; keep the close and report it. */
+    fr = f_close(handle);
+    if (fr != FR_OK) {
+        printf("Create close:[%s]:err:%d\n", c_path, (int)fr);
+    }
     vPortFree(handle);
 
     #else
@@ -692,8 +726,18 @@ int Bfile_CreateFile(unsigned short *pFile, int size) {
 void Bfile_CloseFile_OS(int hFile) {
     #if FS_TYPE == FS_FATFS
     FIL *handle = (FIL *)hFile;
-    f_sync(handle);
-    f_close(handle);
+    FRESULT fr;
+    /* OP-035: closing is the commit point of the coalescing policy. Flush the pending
+     * part of this handle explicitly so its error code stays visible, then let f_close()
+     * flush anything still dirty. */
+    if (bf_sync_fp == handle) {
+        bf_sync_flush();
+        bf_sync_fp = NULL;
+    }
+    fr = f_close(handle);
+    if (fr != FR_OK) {
+        printf("f_close:[%d]:err:%d\n", hFile, (int)fr);
+    }
     vPortFree(handle);
     #else
     lfs *fs = (lfs *)GetFsObj();
@@ -716,13 +760,26 @@ void Bfile_WriteFile_OS(int hFile, const char *data, size_t len) {
     }
     printf("WR:%d\n", len);
     
+    /* OP-035: bounded coalescing, see the policy block above Bfile_OpenFile_OS(). */
+    if ((bf_sync_fp == handle) && (bf_sync_pending != 0) &&
+        ((xTaskGetTickCount() - bf_sync_t0) >= pdMS_TO_TICKS(BF_SYNC_MAX_AGE_MS))) {
+        bf_sync_flush();
+    }
     fr = f_write(handle, (char *)data, len, &bw);
     if(fr != FR_OK)
     {
-        printf("WR FAIL.\n");
+        printf("WR FAIL:%d\n", (int)fr);
+        bf_sync_flush();
+        return;
     }
-
-    f_sync(handle);
+    if (bf_sync_fp != handle) {
+        bf_sync_flush();
+        bf_sync_fp = handle;
+    }
+    bf_sync_pending += bw;
+    if (bf_sync_pending >= BF_SYNC_MAX_BYTES) {
+        bf_sync_flush();
+    }
 
     #else
     if((len == 0))
@@ -747,6 +804,9 @@ void Bfile_DeleteEntry(unsigned short *pFile) {
     #if FS_TYPE == FS_FATFS
     char *c_path = (char *)pFile;
     printf("delete:%s\n", c_path);
+    /* OP-035: a namespace mutation must not race a pending coalesced flush. */
+    bf_sync_flush();
+    bf_sync_fp = NULL;
     f_unlink(c_path);
     #else
     lfs *fs = (lfs *)GetFsObj();

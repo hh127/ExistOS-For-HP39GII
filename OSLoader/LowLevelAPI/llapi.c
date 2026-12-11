@@ -640,7 +640,14 @@ void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
                  * （如 para0=0xFFFFF000 -> 扇区 0，trim 掉 swap/系统图保留扇区）。 */
                 int limit = FTL_GetSectorCount() - FLASH_FTL_DATA_SECTOR;
                 if ((limit > 0) && (currentCall.para0 < (uint32_t)limit)) {
-                    FTL_TrimSector(FLASH_FTL_DATA_SECTOR + currentCall.para0);
+                    /* OP-035: surface the FTL trim result to the guest instead of dropping it. */
+                    int ret = FTL_TrimSector(FLASH_FTL_DATA_SECTOR + currentCall.para0);
+                    *currentCall.pRet = ret;
+                    if (ret) {
+                        INFO("LL_SWI_FLASH_PAGE_TRIM FAIL:%d\n", ret);
+                    }
+                } else {
+                    *currentCall.pRet = (uint32_t)-1;
                 }
             } break;
 
@@ -655,8 +662,13 @@ void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
             } break;
 
             case LL_SWI_FLASH_SYNC: {
-                FTL_Sync();
-            }break;
+                /* OP-035: report the FTL sync result to the guest. */
+                int ret = FTL_Sync();
+                *currentCall.pRet = ret;
+                if (ret) {
+                    INFO("LL_SWI_FLASH_SYNC FAIL:%d\n", ret);
+                }
+            } break;
 
             case LL_SWI_CHARGE_ENABLE: 
             {
