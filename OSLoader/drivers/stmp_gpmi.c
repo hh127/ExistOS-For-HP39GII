@@ -110,6 +110,14 @@ static uint32_t LastOpa = 0;
 static uint32_t pgwdt;
 static uint32_t pgrdt;
 #endif
+
+/* OP-009j(R5b): the driver used to spin forever on DMA/ECC flags, so the MTD
+ * task's 2 s timeout could only fire after portMTD*() returned (never, when
+ * the channel was stuck). Bound every hardware wait; on expiry count it and
+ * let the existing MTD retry/timeout path report the failure. */
+#define GPMI_SPIN_TIMEOUT_US 500000u
+volatile uint32_t g_gpmi_spin_timeout_cnt = 0;
+#define GPMI_SPIN_BOUNDED(cond) do { uint32_t _spin_t0 = HW_DIGCTL_MICROSECONDS_RD(); while (cond) { if ((HW_DIGCTL_MICROSECONDS_RD() - _spin_t0) > GPMI_SPIN_TIMEOUT_US) { g_gpmi_spin_timeout_cnt++; break; } } } while (0)
 static void GPMI_EnableDMAChannel(bool enable)
 {
     if(enable){
@@ -122,6 +130,13 @@ static void GPMI_EnableDMAChannel(bool enable)
 static void GPMI_ResetDMAChannel()
 {
     BF_SETV(APBH_CTRL0, RESET_CHANNEL, 0x10);
+}
+
+/* OP-009j(R5b): called before re-issuing a failed MTD op so a stuck channel
+ * does not keep the next attempt spinning on the same hardware state. */
+void GPMI_AbortStuckDMA(void)
+{
+    GPMI_ResetDMAChannel();
 }
 
 static void GPMI_SetAccessTiming(GPMI_Timing_t timing)
@@ -898,8 +913,8 @@ static inline void waitLastOpa()
     switch (LastOpa)
     {
     case GPMI_OPA_READ:
-        while(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.APB_BYTES);
-        while(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.AHB_BYTES);
+        GPMI_SPIN_BOUNDED(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.APB_BYTES);
+        GPMI_SPIN_BOUNDED(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.AHB_BYTES);
 /*
         while(HW_DIGCTL_MICROSECONDS_RD() - LastReadTime < defaultTiming.tREAD_us)
         {
@@ -908,8 +923,8 @@ static inline void waitLastOpa()
 
         break;
     case GPMI_OPA_WRITE:
-        while(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.AHB_BYTES);
-        while(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.APB_BYTES);
+        GPMI_SPIN_BOUNDED(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.AHB_BYTES);
+        GPMI_SPIN_BOUNDED(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.APB_BYTES);
 /*
         while(HW_DIGCTL_MICROSECONDS_RD() - LastProgTime < defaultTiming.tPROG_us)
         {
@@ -920,8 +935,8 @@ static inline void waitLastOpa()
     case GPMI_OPA_ERASE:
 
 
-        while(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.AHB_BYTES);
-        while(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.APB_BYTES);
+        GPMI_SPIN_BOUNDED(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.AHB_BYTES);
+        GPMI_SPIN_BOUNDED(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.APB_BYTES);
         
         while(HW_DIGCTL_MICROSECONDS_RD() - LastEraseTime < defaultTiming.tBERS_us)
         {
@@ -938,8 +953,7 @@ static inline void waitLastOpa()
 static inline void    GPMI_sendCommand(uint32_t *cmd, uint32_t *para, uint16_t paraLen, uint32_t *buf, uint32_t RBlen, bool block)
 {
     
-    while (HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA)
-            ;
+    GPMI_SPIN_BOUNDED(HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA);
 
     chains_cmd[1].dma_cmd &= 0x0000FFFF;
     chains_cmd[1].dma_cmd |= (1 + paraLen) << 16;
@@ -965,8 +979,7 @@ static inline void    GPMI_sendCommand(uint32_t *cmd, uint32_t *para, uint16_t p
     BW_APBH_CHn_SEMA_INCREMENT_SEMA(NAND_DMA_Channel, 1);   
 
     if(block){
-        while (HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA)
-            ;
+        GPMI_SPIN_BOUNDED(HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA);
     }
 
 }
@@ -978,8 +991,7 @@ static inline void   GPMI_ReadPage(uint32_t ColumnAddress, uint32_t RowAddress, 
     //INFO("Start READ\n");
     volatile uint8_t *cmdBuf = (uint8_t *)FlashSendCommandBuffer;
 
-    while ((HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA) && !ECC_FIN)
-        ;
+    GPMI_SPIN_BOUNDED((HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA) && !ECC_FIN);
 
     cmdBuf[0] = NAND_CMD_READ0;
     cmdBuf[1] = ColumnAddress & 0xFF;
@@ -1018,8 +1030,7 @@ static inline void   GPMI_ReadPage(uint32_t ColumnAddress, uint32_t RowAddress, 
     MTD_INFO("MTD READ OPA SENT\n");
 
     if(block){
-        while ((HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA) && !ECC_FIN)
-            ;
+        GPMI_SPIN_BOUNDED((HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA) && !ECC_FIN);
     }
 
     MTD_INFO("MTD READ OPA SENT FIN\n");
@@ -1027,12 +1038,11 @@ static inline void   GPMI_ReadPage(uint32_t ColumnAddress, uint32_t RowAddress, 
     LastReadTime = HW_DIGCTL_MICROSECONDS_RD();
     LastOpa = GPMI_OPA_READ;
 
-        while(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.AHB_BYTES);
-        while(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.APB_BYTES);
+        GPMI_SPIN_BOUNDED(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.AHB_BYTES);
+        GPMI_SPIN_BOUNDED(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.APB_BYTES);
         //portDelayus(100);
 
-        while(probe[16] == 0x23)
-            ;
+        GPMI_SPIN_BOUNDED(probe[16] == 0x23);
 }
 
 static inline void    GPMI_EraseBlock(uint32_t blockAddress, bool block)
@@ -1041,8 +1051,7 @@ static inline void    GPMI_EraseBlock(uint32_t blockAddress, bool block)
 
     volatile uint8_t *cmdBuf = (uint8_t *)FlashSendCommandBuffer;
 
-    while ((HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA) && !ECC_FIN)
-        ;
+    GPMI_SPIN_BOUNDED((HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA) && !ECC_FIN);
 
     cmdBuf[0] = NAND_CMD_ERASE1;
     cmdBuf[1] = (blockAddress << 6) & 0xFF;
@@ -1063,15 +1072,14 @@ static inline void    GPMI_EraseBlock(uint32_t blockAddress, bool block)
     BW_APBH_CHn_SEMA_INCREMENT_SEMA(NAND_DMA_Channel, 1); 
 
     if(block){
-        while ((HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA) && !ECC_FIN)
-            ;
+        GPMI_SPIN_BOUNDED((HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA) && !ECC_FIN);
     }
 
     LastEraseTime = HW_DIGCTL_MICROSECONDS_RD();
     LastOpa = GPMI_OPA_ERASE;
 
-        while(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.AHB_BYTES);
-        while(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.APB_BYTES);
+        GPMI_SPIN_BOUNDED(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.AHB_BYTES);
+        GPMI_SPIN_BOUNDED(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.APB_BYTES);
         
         //portDelayms(4);
 }
@@ -1080,8 +1088,7 @@ static inline void    GPMI_WritePage(uint32_t ColumnAddress, uint32_t RowAddress
 {
     waitLastOpa();
 
-    while ((HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA))
-        ;
+    GPMI_SPIN_BOUNDED((HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA));
    
 
     volatile uint8_t *cmdBuf = (uint8_t *)FlashSendCommandBuffer;
@@ -1122,15 +1129,14 @@ static inline void    GPMI_WritePage(uint32_t ColumnAddress, uint32_t RowAddress
     LastProgTime = HW_DIGCTL_MICROSECONDS_RD();
 
     if(block){
-        while ((HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA))
-            ;
+        GPMI_SPIN_BOUNDED((HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA));
     }
 
     LastEraseTime = HW_DIGCTL_MICROSECONDS_RD();
     LastOpa = GPMI_OPA_WRITE;
 
-        while(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.AHB_BYTES);
-        while(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.APB_BYTES);
+        GPMI_SPIN_BOUNDED(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.AHB_BYTES);
+        GPMI_SPIN_BOUNDED(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.APB_BYTES);
         
         //portDelayus(200);
 }
@@ -1141,8 +1147,7 @@ static inline void    GPMI_CopyPage(uint32_t srcPage, uint32_t dstPage)
     waitLastOpa();
     
     volatile uint8_t *cmdBuf = (uint8_t *)FlashSendCommandBuffer;
-    while ((HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA) && !ECC_FIN)
-        ;
+    GPMI_SPIN_BOUNDED((HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA) && !ECC_FIN);
 
     cmdBuf[0] = NAND_CMD_READ0;
     cmdBuf[1] = 0;
@@ -1162,11 +1167,10 @@ static inline void    GPMI_CopyPage(uint32_t srcPage, uint32_t dstPage)
     BW_APBH_CHn_SEMA_INCREMENT_SEMA(NAND_DMA_Channel, 1);
 
     
-    while ((HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA) && (!ECC_FIN))
-        ;
+    GPMI_SPIN_BOUNDED((HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA) && (!ECC_FIN));
 
-        while(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.AHB_BYTES);
-        while(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.APB_BYTES);
+        GPMI_SPIN_BOUNDED(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.AHB_BYTES);
+        GPMI_SPIN_BOUNDED(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.APB_BYTES);
         /*
     portDelayus(defaultTiming.tREAD_us * 10);
     portDelayus(defaultTiming.tREAD_us * 10);
@@ -1174,8 +1178,7 @@ static inline void    GPMI_CopyPage(uint32_t srcPage, uint32_t dstPage)
     
         //portDelayus(100);
 
-    while ((HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA) && (!ECC_FIN))
-        ;
+    GPMI_SPIN_BOUNDED((HW_APBH_CHn_SEMA(NAND_DMA_Channel).B.INCREMENT_SEMA) && (!ECC_FIN));
 
     GPMI_curOpa = GPMI_OPA_COPY;
     GPMI_CopyState = 1;
@@ -1197,8 +1200,8 @@ static inline void    GPMI_CopyPage(uint32_t srcPage, uint32_t dstPage)
     LastProgTime = HW_DIGCTL_MICROSECONDS_RD();
     LastOpa = GPMI_OPA_WRITE;
 
-        while(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.AHB_BYTES);
-        while(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.APB_BYTES);
+        GPMI_SPIN_BOUNDED(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.AHB_BYTES);
+        GPMI_SPIN_BOUNDED(HW_APBH_CHn_DEBUG2(NAND_DMA_Channel).B.APB_BYTES);
         
         //portDelayus(200);
 }

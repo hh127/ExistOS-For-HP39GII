@@ -77,14 +77,20 @@ struct strNode {
 #define UI_DIR_NAME_MAX (FF_LFN_BUF + 1)
 #define UI_PATH_MAX 2048
 
-static void ui_path_append(TCHAR *dst, size_t dstsz, const TCHAR *src) {
+/* OP-009j(R5b): report truncation instead of silently building a clipped path
+ * that may name a different existing object (delete then hits the wrong one). */
+static bool ui_path_append(TCHAR *dst, size_t dstsz, const TCHAR *src) {
     size_t d = strlen(dst);
     size_t s = strlen(src);
     if (d + s >= dstsz) {
         s = dstsz - 1 - d;
+        memcpy(dst + d, src, s);
+        dst[d + s] = 0;
+        return false;
     }
     memcpy(dst + d, src, s);
     dst[d + s] = 0;
+    return true;
 }
 
 TCHAR *suffix;
@@ -105,7 +111,7 @@ void keyupConsole(Keys_t key);
 unsigned long getFileCounts(TCHAR *path);
 void refreshFileNames(TCHAR *path, TCHAR **names, bool *info, unsigned long *counts);
 void refreshDir();
-void getWholePath(TCHAR *ans);
+bool getWholePath(TCHAR *ans);
 void getSuffix(TCHAR *ret, TCHAR *filename); // get suffix without a dot.
 
 size_t getOnChipHeapAllocated();
@@ -207,7 +213,18 @@ static char msg1[] = "!!Out of Memory!!";
 static char msg2[] = "Enable Mem Swap or use";
 static char msg3[] = "memory Compression.";
 static char msg4[] = "[ON]+[F6] > Reboot";
+/* OP-009j(R5b): the malloc-failure hook may run in any task context (even
+ * before uidisp exists). Only latch a flag here; the UI task renders it at a
+ * safe point, so no display state is touched concurrently. */
+static volatile uint32_t ui_oom_pending = 0;
 void UI_OOM() {
+    ui_oom_pending = 1;
+}
+
+static void ui_show_oom_screen() {
+    if (!uidisp) {
+        return;
+    }
     uidisp->flush_dirty();
     uidisp->emergencyBuffer();
     uidisp->draw_box(0, 0, 255, 126, 192, 192);
@@ -556,19 +573,19 @@ void keyMsg(uint32_t key, int state) {
                         drawPage(curPage);
                         uidisp->flush_dirty(); /* OP-009f: show progress frame */
 
-                        ui_path_append(pathNow, UI_PATH_MAX, dirItemNames[(*pageNow - 1) * 5 + *selectedItem - 1]);
+                        /* OP-009j(R5b): refuse the delete when the path cannot be
+                         * fully represented in UI_PATH_MAX; a truncated path may
+                         * name a different existing object. */
+                        bool path_ok = getWholePath(pathNow);
+                        path_ok = ui_path_append(pathNow, UI_PATH_MAX, dirItemNames[(*pageNow - 1) * 5 + *selectedItem - 1]) && path_ok;
+                        if (path_ok) {
+                            FS_DeleteFolderOrFile(pathNow);
 
-                        // if (dirItemInfos[(*pageNow - 1) * 5 + *selectedItem - 1]) {
-                        //     f_unlink(pathNow);
-                        // } else {
-                        //     // strcat(pathNow, "/");
-                        //     deleteFiles(pathNow);
-                        // }
-
-                        FS_DeleteFolderOrFile(pathNow);
-
-                        getWholePath(pathNow);
-                        refreshDir();
+                            getWholePath(pathNow);
+                            refreshDir();
+                        } else {
+                            printf("FS: path too long, delete rejected.\n");
+                        }
                     }
                     isMsgBoxShow = false;
                     delete msgbox;
@@ -799,7 +816,7 @@ void keyMsg(uint32_t key, int state) {
                         pathList = ui_newNode; // switch to next node.
 
                         strcpy(pathList->str, ui_dirName);
-                        ui_path_append(pathList->str, strlen(ui_dirName) + 2, "/");
+                        (void)ui_path_append(pathList->str, strlen(ui_dirName) + 2, "/");
 
                         getWholePath(pathNow);
 
@@ -1185,18 +1202,20 @@ void refreshDir() {
     }
 }
 
-void getWholePath(TCHAR *ans) {
+bool getWholePath(TCHAR *ans) {
+    bool ok = true;
     memset(ans, 0, UI_PATH_MAX);
     struct strNode *nodeNow = pathList_firstNode;
 
     for (;;) {
-        ui_path_append(ans, UI_PATH_MAX, nodeNow->str);
+        ok = ui_path_append(ans, UI_PATH_MAX, nodeNow->str) && ok;
         if (nodeNow->next == nullptr) {
             break;
         } else {
             nodeNow = nodeNow->next;
         }
     }
+    return ok;
 }
 
 void getSuffix(TCHAR *ret, TCHAR *filename) {
@@ -1315,6 +1334,11 @@ void UI_keyScanner(void *_) {
 
     uint32_t cnt = 0;
     for (;;) {
+
+        if (ui_oom_pending) {
+            ui_oom_pending = 0;
+            ui_show_oom_screen();
+        }
 
         key = ll_vm_check_key();
         uint32_t press = key >> 16;

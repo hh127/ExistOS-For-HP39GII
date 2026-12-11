@@ -11,6 +11,9 @@
 #include "../debug.h"
 
 static QueueHandle_t MTD_Operates_Queue;
+
+/* OP-009j(R5b): recover a stuck GPMI DMA channel before retrying an MTD op. */
+extern void GPMI_AbortStuckDMA(void);
 //static EventGroupHandle_t MTDLockEventGroup;
 //static EventGroupHandle_t MTDDriverOpaDone;
 
@@ -162,6 +165,7 @@ void MTD_Task()
                         /* OP-002 D2-A: drop pending GPMI completion IRQs before re-issuing.
                            This cannot abort DMA still running in hardware; it only
                            discards already-latched completion events of the old try. */
+                        GPMI_AbortStuckDMA(); /* OP-009j(R5b) */
                         portEnableIRQ(HW_IRQ_GPMI, false);
                         portEnableIRQ(HW_IRQ_GPMI_DMA, false);
                         BF_CLR(APBH_CTRL1, CH4_CMDCMPLT_IRQ);
@@ -173,6 +177,7 @@ void MTD_Task()
                         /* Final timeout: report failure instead of blocking forever.
                            Same pending-IRQ cleanup as above so a stale completion
                            cannot be attributed to the next operation too early. */
+                        GPMI_AbortStuckDMA(); /* OP-009j(R5b) */
                         portEnableIRQ(HW_IRQ_GPMI, false);
                         portEnableIRQ(HW_IRQ_GPMI_DMA, false);
                         BF_CLR(APBH_CTRL1, CH4_CMDCMPLT_IRQ);

@@ -232,7 +232,7 @@ public:
             }
         }
 
-        this->mark_rows(y0, y0 + h);
+        this->mark_rows(y0, y0 + h - 1); /* OP-009j(R5b): h rows, not h+1 */
     }
 
     void draw_char_ascii(uint32_t x0, uint32_t y0, char ch, uint8_t fontSize, uint8_t fg, int16_t bg) {
@@ -332,7 +332,7 @@ public:
             y++;
         }
         // printf("GBK PRINT:%02x\n", c);
-        this->mark_rows(y0, y0 + 16);
+        this->mark_rows(y0, y0 + 15); /* OP-009j(R5b): 16 rows, not 17 */
     }
     int draw_printf(uint32_t x0, uint32_t y0, uint8_t fontSize, uint8_t fg, int16_t bg, const char *format, ...) {
         va_list aptr;

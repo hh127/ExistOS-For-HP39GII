@@ -166,7 +166,9 @@ void key_task() {
             //cp = press;
 
             g_key_evt_cnt++;
-            if (xQueueSend(keyQueue, &key_notify, portMAX_DELAY) != pdTRUE) {
+            /* OP-009j(R5b): non-blocking send: a full queue must not wedge the
+             * key task forever, and the overflow counter now reports real drops. */
+            if (xQueueSend(keyQueue, &key_notify, 0) != pdTRUE) {
                 g_key_q_ovf++;
             }
             /*

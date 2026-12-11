@@ -378,7 +378,17 @@ int GetKey(int *key) {
                     SystemUIResume();
 
                     vTaskDelete(NULL);
-
+                }
+                else
+                {
+                    /* OP-009j(R5b): without XcasExitCb the old path never
+                     * returned, leaving the UI suspended forever. Resume the UI
+                     * (no session save) and delete the task instead. */
+                    printf("Quit: XcasExitCb is NULL, resume UI without save.\n");
+                    khicasRunning = false;
+                    keyStatus = 0;
+                    SystemUIResume();
+                    vTaskDelete(NULL);
                     
                     //ll_power_off();
                    //ll_power_off();
