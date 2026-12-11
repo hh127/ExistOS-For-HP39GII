@@ -72,6 +72,13 @@ target_compile_options(sys.elf PRIVATE -mtune=arm926ej-s -mcpu=arm926ej-s -mlitt
 #-fpermissive  -fdata-sections
 $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>
 ) 
+# OP-041: pin the source and execution charsets explicitly instead of relying on
+# toolchain defaults. Every firmware source is UTF-8 (gate: Script/check_encoding.py),
+# but the LCD font renderer indexes glyphs by GBK, so the execution charset stays
+# GBK: graphics/UI_Chinese.h literals must keep emitting GBK bytes. The pair must be
+# changed together (UTF-8 input without GBK output, or the reverse, garbles the UI).
+target_compile_options(sys.elf PRIVATE -finput-charset=UTF-8 -fexec-charset=GBK)
+
 
 #set_property(TARGET lvgl PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
 #set_property(TARGET gb PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
