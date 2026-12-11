@@ -35,6 +35,15 @@ void crash_log_init(void) {
     if (crash_log_initialized) {
         return;
     }
+
+    /* OP-018: SystemFs owns the mount.  A volume that is not mounted cannot
+       hold /crash; stay uninitialized so a later call retries instead of
+       claiming the log system works (the old code set the flag anyway and
+       silently dropped every crash log for the rest of the boot). */
+    if (!SystemFSIsReady()) {
+        printf("Crash log system not ready: filesystem is not mounted\n");
+        return;
+    }
     
     // 清空崩溃日志缓冲区
     memset(crash_logs, 0, sizeof(crash_logs));
@@ -46,6 +55,7 @@ void crash_log_init(void) {
     res = f_mkdir(CRASH_LOG_DIR);
     if (res != FR_OK && res != FR_EXIST) {
         printf("Failed to create crash directory: %d\n", res);
+        return;
     }
 #else
     // LittleFS 目录创建
@@ -53,6 +63,7 @@ void crash_log_init(void) {
     int err = lfs_mkdir(lfs, CRASH_LOG_DIR);
     if (err != LFS_ERR_OK && err != LFS_ERR_EXIST) {
         printf("Failed to create crash directory: %d\n", err);
+        return;
     }
 #endif
     

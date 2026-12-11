@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdbool.h>
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -88,23 +89,56 @@ struct lfs_config lfs_cfg = {
 #endif
 
  
-void *GetFsObj()
-{
-    #if FS_TYPE == FS_FATFS
-        
-    #else
-        return (void *)&lfs;
-    #endif
-}
-
-void SystemFSInit() {
-    uint32_t sel;
-    int err ;
+/* OP-018: one owner for the mounted state.  Before this the UI task mounted
+   the volume (UICore.cpp checkFS) while main_thread already called
+   crash_log_init(), so a fresh flash booted with a failed mount and a crash log
+   system that claimed to be initialized. */
+static bool fs_ready = false;
 
 #if FS_TYPE == FS_FATFS
+/* Mount (or force-remount) the volume.  Idempotent. */
+static FRESULT SystemFSMount(void)
+{
+    if (fs == NULL) {
+        fs = pvPortMalloc(sizeof(FATFS));
+        if (fs == NULL) {
+            printf("SystemFs: out of memory for the FATFS object\n");
+            fs_ready = false;
+            return FR_NOT_ENOUGH_CORE;
+        }
+    }
 
-    FRESULT fres;
-    fs = pvPortMalloc(sizeof(FATFS));
+    FRESULT fres = f_mount(fs, FS_FLASH_PATH, 1);
+    fs_ready = (fres == FR_OK);
+    printf("f_mount(" FS_FLASH_PATH ") res:%d\n", fres);
+    if (!fs_ready) {
+        printf("SystemFs: volume is not mounted, formatting is required\n");
+    }
+    return fres;
+}
+#endif
+
+void *GetFsObj(void)
+{
+#if FS_TYPE == FS_FATFS
+    return (void *)fs;
+#else
+    return (void *)&lfs;
+#endif
+}
+
+void SystemFSInit(void) {
+    uint32_t sel;
+    int err;
+
+#if FS_TYPE == FS_FATFS
+    /* OP-018: mount synchronously, before the UI task exists: every later FS
+       user (checkFS, crash_log_init, config_load) then sees one final state. */
+    if (fs_ready) {
+        return;
+    }
+    (void)SystemFSMount();
+    return;
 
 
 /*
@@ -178,6 +212,38 @@ mount_flash:
 
 }
 
+
+bool SystemFSIsReady(void)
+{
+    return fs_ready;
+}
+
+int SystemFSFormat(void)
+{
+#if FS_TYPE == FS_FATFS
+    BYTE *work = (BYTE *)pvPortMalloc(FF_MAX_SS);
+    if (work == NULL) {
+        printf("SystemFs: out of memory for the mkfs work buffer\n");
+        return (int)FR_NOT_ENOUGH_CORE;
+    }
+    FRESULT fres = f_mkfs(FS_FLASH_PATH, 0, work, FF_MAX_SS);
+    vPortFree(work);
+    printf("f_mkfs(" FS_FLASH_PATH ") res:%d\n", fres);
+    if (fres != FR_OK) {
+        fs_ready = false;
+        return (int)fres;
+    }
+    /* f_mkfs leaves the volume unmounted: mount it before any user runs. */
+    return (int)SystemFSMount();
+#else
+    int err = lfs_format(&lfs, &lfs_cfg);
+    if (err == 0) {
+        err = lfs_mount(&lfs, &lfs_cfg);
+    }
+    fs_ready = (err == 0);
+    return err;
+#endif
+}
 
 void SystemFSDeInit() 
 {

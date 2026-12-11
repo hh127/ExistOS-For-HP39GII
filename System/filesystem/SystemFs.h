@@ -1,11 +1,16 @@
 #pragma once
 
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-void SystemFSInit() ;
-void *GetFsObj();
+void SystemFSInit(void);
+void *GetFsObj(void);
+
+/* OP-018: filesystem readiness contract (single mount authority is SystemFs.c). */
+bool SystemFSIsReady(void);
+int SystemFSFormat(void);
 #ifdef __cplusplus
 }
 #endif

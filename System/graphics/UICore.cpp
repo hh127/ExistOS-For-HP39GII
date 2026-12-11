@@ -29,6 +29,8 @@ extern "C" void enableMemSwap(bool enable);
 #include "filesystem/fatfs/ff.h"
 #include "SystemFs.h"
 
+#include "crush/CrashLog.h"
+
 #include <malloc.h>
 
 #include "timestamp.h"
@@ -1037,12 +1039,13 @@ void keyMsg(uint32_t key, int state) {
 
 static void checkFS() {
     uint32_t disp_off_y = DISPY + 2;
-    FRESULT fres;
-    FATFS *fs = (FATFS *)pvPortMalloc(sizeof(FATFS));
-    uint32_t keys = ll_vm_check_key() & 0xFFFF;
+    uint32_t keys;
 
-    fres = f_mount(fs, FS_FLASH_PATH, 1);
-    if (fres != FR_OK) {
+    /* OP-018: mounting is SystemFs' job (SystemFSInit() already ran in
+       main_thread before this task was created).  Here we only report the
+       failure, let the user format, and then retry the mount. */
+    SystemFSInit();
+    if (!SystemFSIsReady()) {
         uidisp->draw_printf(0, disp_off_y + 16 * 0, 16, 0, -1, "The flash is not initialized.");
         uidisp->draw_printf(0, disp_off_y + 16 * 1, 16, 0, -1, "Press [F2] to format.");
 
@@ -1050,6 +1053,7 @@ static void checkFS() {
         uidisp->draw_printf(0, disp_off_y + 16 * 3, 16, 0, -1, UI_FS_init2);
         uidisp->flush_dirty();
 
+        keys = ll_vm_check_key() & 0xFFFF;
         while (keys != KEY_F2) {
             vTaskDelay(pdMS_TO_TICKS(20));
             keys = ll_vm_check_key() & 0xFFFF;
@@ -1059,11 +1063,16 @@ static void checkFS() {
         uidisp->draw_printf(0, disp_off_y + 16 * 6, 16, 0, -1, UI_FS_init3);
         uidisp->flush_dirty();
 
-        BYTE *work = (BYTE *)pvPortMalloc(FF_MAX_SS);
-        fres = f_mkfs(FS_FLASH_PATH, 0, work, FF_MAX_SS);
-        // printf("mkfs:%d\n", fres);
-        vPortFree(work);
+        FRESULT fres = (FRESULT)SystemFSFormat();
+        if (fres != FR_OK || !SystemFSIsReady()) {
+            uidisp->draw_printf(0, disp_off_y + 16 * 8, 16, 0, -1, "Format failed, the flash is not writable.");
+            uidisp->flush_dirty();
+        }
     }
+
+    /* The mount state is final here: create /crash now, and keep a failure
+       retryable (crash_log_save() calls crash_log_init() again). */
+    crash_log_init();
 }
 #define CONSH (DISPH / 8) /* 11 */
 #define CONSW (DISPW / 8) /* 31 */

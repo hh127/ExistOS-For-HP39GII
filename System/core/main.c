@@ -202,11 +202,16 @@ void main_thread() {
     // printf("R13:%08x\n", get_stack());
 
     void SystemUIInit();
-    SystemUIInit();
+
+    /* OP-018: mount before the UI task exists so the whole boot sees one
+       filesystem state; SystemUIInit() creates the UI task, which then only
+       reports/repairs a failed mount in checkFS(). */
     SystemFSInit();
+    SystemUIInit();
     
-    // 初始化崩溃日志系统
-    crash_log_init();
+    /* OP-018: crash_log_init() moved to the UI task (checkFS, after the mount
+       state is final); calling it here raced the mount and permanently
+       disabled crash logging on a fresh flash. */
 
     // StartKhiCAS();
 

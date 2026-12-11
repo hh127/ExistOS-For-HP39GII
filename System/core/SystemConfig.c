@@ -48,11 +48,11 @@ static int find_json_value(const char* json, const char* key, char* value, int m
 
 // 初始化配置系统
 void config_init(void) {
-    // 设置默认配置
+    // 设置默认配置（OP-018: 配置文件需要已挂载的文件系统，由 UI 任务在 checkFS() 之后加载）
     config_reset_to_default();
     
-    // 尝试加载配置文件
-    config_load();
+    /* OP-018: config_load() needs a mounted volume; UICore.cpp calls it after
+       checkFS() has settled the mount state instead of reading before mount. */
 }
 
 // 重置配置为默认值
