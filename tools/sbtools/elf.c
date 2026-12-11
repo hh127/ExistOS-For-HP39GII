@@ -665,6 +665,8 @@ bool elf_read_file(struct elf_params_t *params, elf_read_fn_t read,
         error_printf("invalid elf file: program header size mismatch\n");
     if(ehdr.e_shnum > 0 && ehdr.e_shentsize != sizeof(Elf32_Shdr))
         error_printf("invalid elf file: section header size mismatch\n");
+    if(ehdr.e_shnum > 0 && ehdr.e_shstrndx >= ehdr.e_shnum)
+        error_printf("invalid elf file: section string table index out of range\n");
     elf_set_start_addr(params, ehdr.e_entry);
 
     /* run through sections */
@@ -675,14 +677,21 @@ bool elf_read_file(struct elf_params_t *params, elf_read_fn_t read,
         printf(user, true, GREY, "cannot read elf section headers\n");
         return false;
     }
-    char *strtab = elf_load_section(&shdr[ehdr.e_shstrndx], read, printf, user);
+    char *strtab = NULL;
+    size_t strtab_size = 0;
+    if(ehdr.e_shnum > 0 && ehdr.e_shstrndx < ehdr.e_shnum)
+    {
+        strtab = elf_load_section(&shdr[ehdr.e_shstrndx], read, printf, user);
+        if(strtab)
+            strtab_size = shdr[ehdr.e_shstrndx].sh_size;
+    }
     if(!strtab)
         printf(user, false, OFF, "elf file has no valid section string table\n");
     for(int i = 1; i < ehdr.e_shnum; i++)
     {
-        const char *sec_name = &strtab[shdr[i].sh_name];
-        if(strtab == NULL)
-            sec_name = NULL;
+        const char *sec_name = NULL;
+        if(strtab && shdr[i].sh_name < strtab_size)
+            sec_name = &strtab[shdr[i].sh_name];
 
         if(shdr[i].sh_type == SHT_PROGBITS && shdr[i].sh_flags & SHF_ALLOC)
         {
@@ -704,11 +713,17 @@ bool elf_read_file(struct elf_params_t *params, elf_read_fn_t read,
         }
         else if(shdr[i].sh_type == SHT_SYMTAB)
         {
+            if(shdr[i].sh_link >= ehdr.e_shnum)
+            {
+                printf(user, true, GREY, "bad string table index for symbol table %s\n", sec_name ? sec_name : "(unknown)");
+                goto Lerr;
+            }
             // load string table
             char *symstrtab = elf_load_section(&shdr[shdr[i].sh_link], read, printf, user);
+            size_t symstrtab_size = shdr[shdr[i].sh_link].sh_size;
             if(!symstrtab)
             {
-                printf(user, true, GREY, "cannot load string table for symbol table %s\n", sec_name);
+                printf(user, true, GREY, "cannot load string table for symbol table %s\n", sec_name ? sec_name : "(unknown)");
                 goto Lerr;
             }
             // load symbol table data
@@ -730,14 +745,21 @@ bool elf_read_file(struct elf_params_t *params, elf_read_fn_t read,
                     continue;
                 if(symdata[j].st_shndx == SHN_UNDEF)
                     continue;
+                if(symdata[j].st_name >= symstrtab_size)
+                    continue;
+                if(symdata[j].st_shndx != SHN_ABS &&
+                    (symdata[j].st_shndx >= ehdr.e_shnum || !strtab))
+                    continue;
                 struct elf_symbol_t *sym = elf_add_symbol(params);
                 sym->name = strdup(&symstrtab[symdata[j].st_name]);
                 sym->addr = symdata[j].st_value;
                 sym->size = symdata[j].st_size;
                 if(symdata[j].st_shndx == SHN_ABS)
                     sym->section = NULL;
-                else
+                else if(shdr[symdata[j].st_shndx].sh_name < strtab_size)
                     sym->section = strdup(&strtab[shdr[symdata[j].st_shndx].sh_name]);
+                else
+                    sym->section = NULL;
                 switch(type)
                 {
                     case STT_FUNC: sym->type = ESYT_FUNC; break;
