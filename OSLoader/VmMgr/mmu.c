@@ -308,7 +308,7 @@ void mmu_dumpMapInfo()
     }
 }
 
-void mmu_unmap_page(uint32_t vaddr)
+static int mmu_unmap_page_inner(uint32_t vaddr)
 {
     
     uint32_t *L1PTE = (uint32_t *)DFLPT_BASE;
@@ -316,7 +316,7 @@ void mmu_unmap_page(uint32_t vaddr)
     if(seg == 0)
     {
         INFO("Can not ummap seg 0!\n");
-        return;
+        return 0;
     }
 
     //VM_INFO("unmap_vaddr:%08x, seg:%d\n",vaddr, seg);
@@ -356,10 +356,21 @@ void mmu_unmap_page(uint32_t vaddr)
         L2PTE[(vaddr >> 12) & 0xFF] = 0;
     #endif
 
-    mmu_invalidate_tlb();
+    return 1;
 }
 
-void mmu_map_page(uint32_t vaddr, uint32_t paddr,
+void mmu_unmap_page_noflush(uint32_t vaddr)
+{
+    (void)mmu_unmap_page_inner(vaddr);
+}
+
+void mmu_unmap_page(uint32_t vaddr)
+{
+    if (mmu_unmap_page_inner(vaddr))
+        mmu_invalidate_tlb();
+}
+
+static int mmu_map_page_inner(uint32_t vaddr, uint32_t paddr,
     uint32_t AP, bool cache, bool buffer)
 {
     
@@ -370,7 +381,7 @@ void mmu_map_page(uint32_t vaddr, uint32_t paddr,
     if(seg == 0)
     {
         INFO("Can not remap seg 0!\n");
-        return;
+        return 0;
     }
 
 #if USE_HARDWARE_DFLPT
@@ -426,7 +437,20 @@ void mmu_map_page(uint32_t vaddr, uint32_t paddr,
 #endif
     VM_INFO("map page L2PTE:VAL:%08x\n", val);
 
-    mmu_invalidate_tlb();
+    return 1;
+}
+
+void mmu_map_page_noflush(uint32_t vaddr, uint32_t paddr,
+    uint32_t AP, bool cache, bool buffer)
+{
+    (void)mmu_map_page_inner(vaddr, paddr, AP, cache, buffer);
+}
+
+void mmu_map_page(uint32_t vaddr, uint32_t paddr,
+    uint32_t AP, bool cache, bool buffer)
+{
+    if (mmu_map_page_inner(vaddr, paddr, AP, cache, buffer))
+        mmu_invalidate_tlb();
 }
 
 void dump_MPTE()

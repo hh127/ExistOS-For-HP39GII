@@ -780,11 +780,11 @@ void vmMgr_ReleaseAllPage() {
     mmu_drain_buffer();
 
     for (uint32_t i = VM_ROM_BASE; i < VM_ROM_BASE + VM_ROM_SIZE; i += PAGE_SIZE) {
-        mmu_unmap_page(i);
+        mmu_unmap_page_noflush(i);
         mmu_clean_invalidated_dcache(i, PAGE_SIZE);
     }
     for (uint32_t i = VM_RAM_BASE; i < VM_RAM_BASE + VM_RAM_SIZE; i += PAGE_SIZE) {
-        mmu_unmap_page(i);
+        mmu_unmap_page_noflush(i);
         mmu_clean_dcache(i, PAGE_SIZE);
         mmu_clean_invalidated_dcache(i, PAGE_SIZE);
     }
@@ -819,11 +819,11 @@ void vmMgr_ReleaseAllPage() {
     mmu_drain_buffer();
 
     for (uint32_t i = VM_ROM_BASE; i < VM_ROM_BASE + VM_ROM_SIZE; i += PAGE_SIZE) {
-        mmu_unmap_page(i);
+        mmu_unmap_page_noflush(i);
         mmu_clean_invalidated_dcache(i, PAGE_SIZE);
     }
     for (uint32_t i = VM_RAM_BASE; i < VM_RAM_BASE + VM_RAM_SIZE; i += PAGE_SIZE) {
-        mmu_unmap_page(i);
+        mmu_unmap_page_noflush(i);
         mmu_clean_dcache(i, PAGE_SIZE);
         mmu_clean_invalidated_dcache(i, PAGE_SIZE);
     }
@@ -878,7 +878,7 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
                         g_page_vrom_fault_cnt++;
                         get_vrom_page_and_move_to_tail();
                         if (CachePageVROMCur->mapToVirtAddr) {
-                            mmu_unmap_page(CachePageVROMCur->mapToVirtAddr);
+                            mmu_unmap_page_noflush(CachePageVROMCur->mapToVirtAddr);
                         }
                         CachePageVROMCur->mapToVirtAddr = currentFault.FaultMemAddr & ~(PAGE_SIZE - 1);
                         CachePageVROMCur->onPart = mapinfo->part;
@@ -887,7 +887,7 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
                         CachePageVROMCur->dirty = false;
                         MTD_ReadPhyPage(CachePageVROMCur->onSector, CachePageVROMCur->sectorOffset, PAGE_SIZE, (uint8_t *)CachePageVROMCur->PageOnPhyAddr);
 
-                        mmu_map_page(
+                        mmu_map_page_noflush(
                             CachePageVROMCur->mapToVirtAddr,
                             CachePageVROMCur->PageOnPhyAddr,
                             AP_READONLY,
@@ -941,7 +941,7 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
                             break;
                         }
                         if (CachePageVRAMCur->mapToVirtAddr) {
-                            mmu_unmap_page(CachePageVRAMCur->mapToVirtAddr);
+                            mmu_unmap_page_noflush(CachePageVRAMCur->mapToVirtAddr);
                         }
                         CachePageVRAMCur->mapToVirtAddr = currentFault.FaultMemAddr & ~(PAGE_SIZE - 1);
                         CachePageVRAMCur->onPart = mapinfo->part;
@@ -1024,7 +1024,7 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
                             }
                         }
 
-                        mmu_map_page(
+                        mmu_map_page_noflush(
                             CachePageVRAMCur->mapToVirtAddr,
                             CachePageVRAMCur->PageOnPhyAddr,
                             AP_READONLY,
@@ -1152,8 +1152,8 @@ void __attribute__((optimize("-Os"))) vmMgr_task() {
                             // INFO("Get:%08x\n", gotCache->mapToVirtAddr);
                             gotCache->dirty = true;
                             move_vram_cache_page_to_tail(gotCache);
-                            mmu_unmap_page(gotCache->mapToVirtAddr);
-                            mmu_map_page(gotCache->mapToVirtAddr,
+                            mmu_unmap_page_noflush(gotCache->mapToVirtAddr);
+                            mmu_map_page_noflush(gotCache->mapToVirtAddr,
                                          gotCache->PageOnPhyAddr,
                                          AP_SYSRW_USRRW, VM_CACHE_ENABLE, VM_BUFFER_ENABLE);
 
