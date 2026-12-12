@@ -138,7 +138,7 @@
 
 ## 6. 真机项
 
-无新增真机项。`audit/09-device-pending.md:9-14` 的计数保持 **必须真机 32 / EMU 可补做 6 / 仅需用户决策 1（= OP-029）**；`:68` 的 OP-029 描述在用户回答 Q1-Q3 前不变。OP-029 仍是**决策项**，不是真机项。
+无新增真机项。`audit/09-device-pending.md:9-14` 的计数保持 **必须真机 32 / EMU 可补做 6 / 仅需用户决策 1（= OP-029）**；`:68` 的 OP-029 描述在用户回答 Q1-Q3 前不变。OP-029 仍是**决策项**，不是真机项（2026-12-12 决策后「仅需用户决策」= 0，见 §10）。
 
 ## 7. 回滚
 
@@ -160,4 +160,12 @@
 | 代码 commit | 无（本 OP 不做代码改动） |
 | 文档 commit | 本文件；hash 见 `git log -1 -- audit/03-design-OP-029.md` |
 | 证据 | clean build A/B（9 warning = 基线，sys/rom 字节一致）；只读重打包演示 §3 五步；EMU-02 `op029-final1` PASS |
-| 状态 | **待用户决策**（Q1-Q3），不并入实现；若选 B 再出发布哈希清单方案 |
+| 状态 | **已决策并实施**（选项 B，`881af96`）；实施细节与验证见 §10 |
+
+## 10. 决策与选项 B 实施记录（2026-12-12）
+
+- **用户决策**（2026-12-12）：Q1 **不要求抗 T3**——持 `-z` 工具重打包者不在威胁模型内；Q2 **采用选项 B**——明示 unsigned/development，并在每次发布自动生成 SHA-256 清单；Q3 **不写 OTP**——选项 C 本轮及可见规划内不实施，OTP 写密钥与 ROM 验证行为保持「待验证」。
+- **实施**（`881af96`，5 文件 **+104/−0**，0 固件源码改动）：①`Script/gen_release_manifest.cmake`（新增 81 行）对 `System/ExistOS.sys`、`OSLoader/rom.bin`、`OSLoader/OSLoader.sb` 生成 `<build>/release-manifest.sha256`；头部写明 development/UNSIGNED、`elftosb -z` 公开全零密钥、无认证/无机密性、`commit:`（`git rev-parse --short HEAD`）、`built-at:`（`SOURCE_DATE_EPOCH`），并注明 `OSLoader.sb` 含随机 DEK/pad、每版不同仅作参考；哈希行为 `sha256sum -c` 兼容格式（`<sha256>  <path>`），尾部附字节数注释。②根 `CMakeLists.txt` 新增 `add_custom_target(release-manifest ...)`，**不进入默认构建**，显式 `cmake --build build --target release-manifest` 触发。③`README.md`/`README_en.md` 在安装节前加入「签名状态（2026-12-12）」提示块：开发/未签名镜像、无认证/无机密性、下载后按 manifest 核对 `sys`/`rom.bin`、链接本文档。④`.github/workflows/build.yml` 新增 `Generate release SHA-256 manifest` 步骤（每次构建生成并打印），发布附件 `files:` 与分支 `upload-artifact` 路径均加入 `build/release-manifest.sha256`。
+- **验证**（固定 `SOURCE_DATE_EPOCH=1700000000` clean build）：**0 error / 9 warning（=基线）**；`System/ExistOS.sys` 4,658,568 B sha256 `0e2ed5873be82f659ecb0ac88324395c4efbae60d55f51d57d8352e219bf0871`、`OSLoader/rom.bin` 97,040 B sha256 `0d722293872e4a07d71c132e60cabb9674aef6327236e6c82ba6fbb4d467e7b7` **均与 OP-036 canonical 逐字节一致**（本 OP 不改变任何固件产物）；`OSLoader/OSLoader.sb` 97,264 B sha256 `03502509…`（随机 DEK，仅参考）；manifest `sha256sum -c` **3/3 OK**、无格式警告，提交后重生成头部 `commit: 881af96`；EMU-02 `lead-op029b-emu02` **PASS**（90 s、473 行、Booting 2/SystemBooting 1/STATUS 6/VMEnable 1、panic/timeout/psense/noSystem/interrupted 全 0、注入 sys sha `0e2ed587…`、head `881af96` dirty=False）；`git diff --check` 通过、编码门禁 OK（351 files）。
+- **验证中修复的脚本缺陷**：CMake list 分隔符是 `;`，头部注释 `only; System/...` 被拆成两项、第二项退化为非哈希行，`sha256sum -c` 报 `WARNING: 1 line is improperly formatted`；改为 `only. System/...` 后 3/3 OK、stderr 空。
+- **残余**：manifest 只覆盖确定性产物与 SB 的参考哈希，**不提供认证/机密性**（Q1 已接受该威胁模型）；SB 随机 DEK/pad 使 `OSLoader.sb` 哈希每版不同（文档已注明）；CI 步骤只在 GitHub Actions 上实际执行，本地仅验证等价命令；清单权威性依赖发布渠道安全（HTTPS/仓库账号），超出固件范围。
