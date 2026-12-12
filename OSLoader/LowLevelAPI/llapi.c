@@ -589,13 +589,16 @@ void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
                 uint32_t CPU_DIV = currentCall.para0;
                 uint32_t CPU_FRAC = currentCall.para1;
                 uint32_t HCLK_DIV = currentCall.para2;
-                if ((CPU_DIV == 0) || (CPU_DIV > 1024)) {
+                /* OP-021: DIV_CPU is a 10-bit field and HBUS.DIV is a 5-bit field;
+                 * larger values wrap inside the mask (1024 -> 0, 33 -> 1), so
+                 * reject them here too. The driver repeats the range check. */
+                if ((CPU_DIV == 0) || (CPU_DIV > 1023)) {
                     break;
                 }
                 if ((CPU_FRAC < 18) || (CPU_FRAC > 35)) {
                     break;
                 }
-                if ((HCLK_DIV == 0) || (HCLK_DIV > 35)) {
+                if ((HCLK_DIV == 0) || (HCLK_DIV > 31)) {
                     break;
                 }
                 setHCLKDivider(HCLK_DIV);
