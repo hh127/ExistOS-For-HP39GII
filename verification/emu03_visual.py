@@ -144,6 +144,26 @@ def send_key(fh, name, hold=0.18):
     qmp_check(fh, {"execute": "input-send-event", "arguments": {"events": [up]}})
 
 
+def send_combo(fh, first, second, gap=1.2, hold=0.6):
+    """V6: hold `first` down, press `second` `gap` s later, release in reverse order.
+
+    Needed for loader ON-combos (e.g. ON+F5 = Device Maintenance Menu) where the
+    prefix key must still be down when the second key arrives.
+    """
+    q1 = QCODES.get(first.lower(), first.lower())
+    q2 = QCODES.get(second.lower(), second.lower())
+
+    def ev(q, down):
+        return {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": q}}}
+
+    qmp_check(fh, {"execute": "input-send-event", "arguments": {"events": [ev(q1, True)]}})
+    time.sleep(gap)
+    qmp_check(fh, {"execute": "input-send-event", "arguments": {"events": [ev(q2, True)]}})
+    time.sleep(hold)
+    qmp_check(fh, {"execute": "input-send-event", "arguments": {"events": [ev(q2, False)]}})
+    qmp_check(fh, {"execute": "input-send-event", "arguments": {"events": [ev(q1, False)]}})
+
+
 def to_abs(value):
     v = int(round(value))
     return max(-32768, min(32767, v))
@@ -183,6 +203,9 @@ def parse_schedule(spec):
         at = int(at_raw)
         if what == "shot":
             out.append((at, "shot", None))
+        elif what.startswith("combo:"):
+            k1, k2 = what[6:].split("+")
+            out.append((at, "combo", (k1, k2)))
         elif what.startswith("click:"):
             x, y = what[6:].split(":")
             out.append((at, "click", (int(x), int(y))))
@@ -320,6 +343,8 @@ def main():
     # V1: click injection timing
     ap.add_argument("--click-hold-ms", type=int, default=400,
                     help="left-button hold in ms for click: actions (default 400)")
+    ap.add_argument("--combo-gap-ms", type=int, default=1200,
+                    help="opt-in: gap in ms between the first and second key of a combo: action (default 1200)")
     ap.add_argument("--key-hold-ms", type=int, default=180,
                     help="key press hold in ms for key@/key actions (default 180)")
     # V3: golden frame gate
@@ -337,6 +362,9 @@ def main():
                     help="optional x0,y0,x1,y1 crop for the diff, e.g. '0,0,576,440'")
     ap.add_argument("--diff-ref", default="",
                     help="optional golden image filename (e.g. shot-200.png) compared with every shot; reports ratios only and never changes the verdict")
+    # V6: opt-in serial evidence gate (default: no extra gate, verdict unchanged).
+    ap.add_argument("--expect-marker", action="append", default=[], metavar="TEXT=N",
+                    help="opt-in: require at least N occurrences of TEXT in serial.log (N defaults to 1); may be repeated")
     args = ap.parse_args()
 
     if not check_lock():
@@ -360,7 +388,7 @@ def main():
         "git_head": git(args.repo, "rev-parse", "--short", "HEAD"),
         "git_dirty": bool(git(args.repo, "status", "--porcelain=v1")),
         "inject": None, "run": None, "shots": [], "actions": [],
-        "markers": {}, "golden": None, "refdiff": None, "verdict": "FAIL", "exit_code": 1,
+        "markers": {}, "expect": None, "golden": None, "refdiff": None, "verdict": "FAIL", "exit_code": 1,
         "artifacts": {"run_dir": run_dir},
     }
 
@@ -424,6 +452,13 @@ def main():
                             qmp_check(fh, {"execute": "screendump",
                                            "arguments": {"filename": ppm.replace("\\", "/")}})
                             shots.append((at, ppm))
+                        elif kind == "combo":
+                            send_combo(fh, payload[0], payload[1],
+                                       gap=args.combo_gap_ms / 1000.0,
+                                       hold=args.key_hold_ms / 1000.0)
+                            result["actions"].append({"t": at, "type": "combo",
+                                                      "keys": list(payload),
+                                                      "gap_ms": args.combo_gap_ms})
                         elif kind == "key":
                             send_key(fh, payload, hold=args.key_hold_ms / 1000.0)
                             result["actions"].append({"t": at, "type": "key", "key": payload})
@@ -477,6 +512,22 @@ def main():
         "Boot Interrupted": text.count("Boot Interrupted"),
     }
     result["markers"] = markers
+    # V6: opt-in serial evidence assertions (empty list keeps the legacy verdict).
+    expect_rows = []
+    for spec in args.expect_marker:
+        name, sep, num = spec.rpartition("=")
+        if not sep:
+            name, want = spec, 1
+        else:
+            try:
+                want = int(num)
+            except ValueError:
+                print("ERROR: --expect-marker wants TEXT=N, got %r" % spec, file=sys.stderr)
+                return 2
+        got = text.count(name)
+        expect_rows.append({"marker": name, "min": want, "got": got, "ok": got >= want})
+    if expect_rows:
+        result["expect"] = expect_rows
     result["run"] = {
         "serial": serial, "stderr": stderr, "seconds": args.seconds,
         "serial_lines": len([ln for ln in text.splitlines() if ln.strip()]),
@@ -513,7 +564,9 @@ def main():
         result["refdiff"] = {"ref": ref, "frames": rows,
                             "crop": list(crop) if crop else None}
 
+    expect_ok = all(row["ok"] for row in expect_rows)
     ok = (len([s for s in result["shots"] if "png" in s]) >= 1
+          and expect_ok
           and markers["Booting..."] >= 1
           and markers["System Panic"] == 0
           and markers["No System Installed"] == 0
@@ -556,6 +609,10 @@ def main():
                     row["t"], "MATCH" if row["match"] else "diff", row["ratio"],
                     row["changed_pixels"], row["total_pixels"]))
     print("markers=" + "; ".join("%s=%d" % (k, v) for k, v in markers.items()))
+    if result["expect"]:
+        for row in result["expect"]:
+            print("  expect %r min=%d got=%d %s" % (
+                row["marker"], row["min"], row["got"], "OK" if row["ok"] else "MISSING"))
     print("result_json=%s" % os.path.join(run_dir, "result.json"))
     return result["exit_code"]
 
