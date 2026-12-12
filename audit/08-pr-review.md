@@ -418,3 +418,41 @@
 - **证据**：固定 `SOURCE_DATE_EPOCH=1700000000` canonical clean build **0 error / 9 warning（=基线）**：`sys` **4,658,640 B** sha `085adc397ccd6c6da3489eee512242ea7f1de935a4e1b64431f80b876bd5e4f4`（较批 2 **+32 B**）、`rom.bin` **98,436 B** sha `848ed6e27f80de71b258403f9023d88b7acb05bc283b016c3f644264779ac5a0`（**+1,096 B** = OP-022 +40 + OP-011 +300 + OP-024 +744 + OP-013 文本 +12）；`sys.elf` text 4,654,099 / data 4,532 / bss 28,896 / dec 4,687,527；`rom.elf` text 96,320 / data 2,116 / bss 385,684 / dec 484,120；`git diff --check` 与编码门禁通过。
 - **门禁**：EMU-02 `lead-batch3-emu02` **PASS**（90 s、serial 98 行、`Booting…` 2 / `System Booting…` 1 / `SYSTEM STATUS` 1 / `Virtual Memory Enable.` 1、panic/timeout/psense/noSystem/interrupted 全 0、注入 sys sha `085adc39…`、image sha `1ce4d7da…`）；EMU-03 `lead-batch3-emu03` **PASS**（285 s、serial 116 行、shots 3 / distinct 3、golden `desktop2` t=200/230/260 ratio **0.0000**（changed=0/116,289）、crop `22,190,553,409`）；产物 `out/emu02/runs/lead-batch3-emu02`、`out/emu03/runs/lead-batch3-emu03`。
 - **残余**：真机计数 32→**43**（新增 D-33–D-43）；OP-013 `GET_CONTEXT` 缺口、OP-022 真机 `+1` 语义、OP-024 环深度/延迟/空闲唤醒、OP-011 超时与并发压测均留在各自设计文档 §残余；四项均为独立可回滚提交。
+## 43. USB 批（2026-12-12）：OP-030 DCD 拔出检测 / EP0 有界等待 / CDC 768 B 分块与 1 B 越界
+
+- **动机**：`OSLoader/drivers/stmp_usbdcd.c:412-420` 的拔出分支整段被注释（`TODO disconnection does not generate interrupt`），`INTR_PORT_CHANGE` 已使能但不处理 CSC，主机拔出后 DCD 永不产生 `DCD_EVENT_UNPLUGGED`；`:595-607` 的 EP0 SETUP 锁存忙等以 3 s 超时并 `printf`，控制器异常时 USB 服务停摆 3 s；`OSLoader/start.c:862-863` 单次写 `256*3` B 而 `CFG_TUD_CDC_TX_BUFSIZE=512`（`OSLoader/Config/tusb_config.h:96-113`），静默丢 256 B；`start.c:1099` 长度 `SYS_LOG_BUFSIZE - log_j + 1` 与 `OSLoader/stub.c:184` `log_i > SYS_LOG_BUFSIZE` 各越界 1 B。
+- **修复**（`54598da`，3 文件 +36/−21）：① `stmp_usbdcd.c:77` 新增 `PORTSC1_CONNECT_STATUS_CHANGE = TU_BIT(1)`；`:413-421` 处理 `INTR_PORT_CHANGE`，读 `PORTSC1` RMW ack CSC，`CCS=0` 时 `dcd_event_bus_signal(..., DCD_EVENT_UNPLUGGED, true)`。② `:601-611` 改 `portBoardGetTime_us` 1000 µs 有界 break，去掉 3 s 阻塞与调试打印。③ `:512-523` 先写 `DEVICEADDR=(addr<<25)|BIT(24)` 再 prime EP0 IN status。④ `start.c:862-874` CDC 768 B 分块写并在每块后 flush，连续 100 次零进展丢帧、`vTaskDelay(2 ms)`。⑤ `start.c:1110` 长度 −1、`stub.c:184` 改 `>=`。
+- **证据**：设计文档 `audit/03-design-OP-030.md`（159 行）；worktree 构建 `rom.bin` 98,404→98,468 B（**+64 B**）、`ExistOS.sys` 逐字节不变；`0 error / 9 warning`（=基线）。
+- **门禁**：EMU-02 `op030-emu02` **PASS**（serial 97 行、失败标记全 0）；EMU-03 `op030-emu03` **PASS**（golden `desktop2` t=200/230/260 ratio **0.0000**）。
+- **残余**：真机 6 项（D-44–D-49）：拔出重枚举/UNPLUGGED 上报、DeviceAddr 装载时机、EP0 1000 µs 超时恢复、768 B 大包不截断、日志环 1 B 边界、常规枚举回归。回滚：`git revert 4abc68d 54598da`。
+
+## 44. 时钟批（2026-12-12）：OP-021 PLL/BUSY 有界等待与分频范围校验
+
+- **动机**：`OSLoader/drivers/stmp_clkctrl.c:17-20` `PLLEnable()` 置 POWER 后仅 `portDelayus(20)` 立即返回，不检查 `PLLCTRL1.LOCK`；`setHCLKDivider`/`setCPUDivider` 对 BUSY 位为无界 `while` 轮询，时钟树异常时启动挂死。同时 `CLKCTRL_CPU.DIV_CPU` 为 10 bit、`CLKCTRL_HBUS.DIV` 为 5 bit、`FRAC.CPUFRAC` 仅接受 18..35，旧代码 `llapi.c:496-513` 允许 `CPU_DIV>1023` / `HCLK_DIV>35`，写入被硬件掩码截断（1024→0、33→1，反而**提速**）。
+- **修复**（`150073c`，2 文件 +83/−12；验证链 `fb2d7cc`）：① 新增 `clkctrl_wait_hbus_idle` / `clkctrl_wait_cpu_idle`，超时 1000 µs；`PLLEnable` 有界等 LOCK 1 ms，超时返回 `false` 并保持原时钟源继续启动；② `setHCLKDivider` 限 1..31、写前/写后有界等 BUSY；`setCPUDivider` 限 1..1023 并有界等 `BUSY_REF_CPU`；`setCPUFracDivider` 限 18..35；③ `llapi.c` `LL_SWI_CLKCTL_SET_DIV` 拒绝 `CPU_DIV>1023`/`HCLK_DIV>31`；④ `verification/emugii_gate.py` 新增 **opt-in** `--profile`（EMU-PROFILE 时间线，默认关闭时门禁行为不变）。
+- **证据**：`portCLKCtrlInit` 默认写值（5 / 4 / true / 2 / 22）逐条未改，canonical `sys` 逐字节相同；EMU-PROFILE A/B：VM→STATUS 19.218→19.323 s（**+0.55%**，在噪声内）；设计文档 `audit/03-design-OP-021.md`（182 行）。
+- **门禁**：EMU-02 `op021-emu02` **PASS**；EMU-03 `op021-emu03` **PASS**（ratio 0.0000）。
+- **残余**：真机 5 项（D-50–D-54）：默认频率基线/PLL LOCK、冷启动压力、非法分频注入、分频边界、默认功耗。回滚：`git revert a3664df 150073c fb2d7cc`。
+
+## 45. 键盘批（2026-12-12）：OP-017 ON 键采样前移，恢复 ON+Fx 同批组合键
+
+- **动机**：`OSLoader/drivers/input/stmp_gpio.c:221-230` 的 `portKeyScan()` 先扫 10×11 矩阵、后采 ON 键，且 `ChangedKey` 只有单槽；同批按下 ON+K 时矩阵键先占槽，`capt_ON_Key()` 尚未建立组合态，组合键永不生效（先后按 ON→K 正常）。
+- **修复**（`672956c`，1 文件 +13/−8）：把 ON 采样/占槽块整体前移到矩阵循环之前（纯顺序调整 + 注释）；矩阵键变化被抢占时不丢失——`key_matrix_last` 仅在上报时同步，下一扫描重试（延迟 1 次约 20 ms）。单键路径与事件语义不变。
+- **证据**：A/B（EmuGII，同批按住 3 s）：ON+F5 同批 ratio 0.012852/0.012774/0.012858（仅 File Manager，无菜单）→ 修复后 **0.174811×3**（Device Maintenance Menu，截图已核）；ON→F5 先后按 1.2 s 0.175121/0.174395 → 0.174606×3（无回归）；Key Stats 同批段 4/4/0、先后段 8/8/0，`Ovf=0`；`rom.bin` 98,404 B 两侧、`sys` 逐字节同一（仅函数重排）。设计文档 `audit/03-design-OP-017.md`（159 行）。附带澄清：02-summary 原「ON 未取反=缺陷」在 EmuGII 模型下是假阳性（模型高有效与固件取 `DIN0 bit14` 一致），真机极性仍待 D-55。
+- **门禁**：EMU-02 `op017-emu02` **PASS**（97 行）；EMU-03 `op017-emu03` **PASS**（291 行、shots 2、t=200/230 ratio 0.0000）。
+- **残余**：风险低（仅 loader 顺序调整，无 RAM/ROM 增量、无 ISR/DMA/Cache 面）；真机 5 项（D-55–D-59）：「ON 释放+组合键按下」同扫描（≤20 ms）边缘退化为普通按下；单槽 ChangedKey 既有丢键行为未扩大未修复。回滚：`git revert 11726ec 672956c`。
+
+## 46. 调度批（2026-12-12）：OP-034 ll_enable_irq 临界区快路径与 tick 丢失补偿
+
+- **动机**：`ll_enable_irq()` 走慢 SWI 队列 → `LLAPI Svc` 任务 suspend/resume 并强制一次调度，仅为改一个 loader 侧标志；`tickTimer` 在 guest 关键区（`!vm_enable_irq`）或 32 深 `LLIRQ_Queue` 满时直接丢弃 tick（`llapi.c:163-171`），guest 时间在每次关中断突发后落后真实时间。
+- **修复**（`82a6f09`，5 文件 +114/−8）：① `OSLoader/Config/FreeRTOSConfig.h` 新增 `OP034_ENABLE`（默认 1，0=上游行为）；② `llapi.c` 新增 owed tick 计数（上限 **64** tick=640 ms 防追帧 livelock）与 `g_tick_replay_cnt`/`g_tick_lost_cnt`；`tickTimer` 在队满或 `!vm_enable_irq` 时 `llapi_tick_owe()`；`LLIRQ_task` 仅在队列空闲时重放 owed tick（真实 IRQ 优先）；新增 `LLAPI_SetVMIRQEnable()` 直接写 `vm_enable_irq`；`LLIRQ_ClearIRQs` 清空 pending；③ `OSLoader/vectors.c:197-207` SWI 入口拦截 `LL_SWI_ENABLE_IRQ` 快路径（在 SWI 异常内、host 中断屏蔽下写，对 `tickTimer`/`LLIRQ_task` 原子），慢路径保留为 fallback；④ `OSLoader/start.c` 打印 `Tick Stats: Pend/Rep/Lost`。
+- **证据**：`ll_enable_irq` 慢路径分发 → **0**；tick 180 s 压测：基线 `TickGen 772 / IRQFul 40`（丢 40）→ 修复 `Rep 43 / Lost 0`；EMU-03 正式串口 `Tick Stats: Pend:0 Rep:24 Lost:0`；`rom.bin` 98,404→98,772（**+368 B**）、`bss` +3,728 B（4 KiB 页对齐填充，真实新增全局 12 B；SRAM 用 **488,216/524,288=93.1%**，余 36,072 B）、`sys` 逐字节不变；设计文档 `audit/03-design-OP-034.md`（238 行）。
+- **门禁**：EMU-02 `op034-emu02` **PASS**（99 行）；EMU-03 `op034-emu03` **PASS**（ratio 0.0000）。
+- **残余**：guest per-task nesting 未实施（现状 nesting 已随任务栈保存，再改回归面大）；真机 5 项（D-60–D-64）：临界区压测不积压、时间漂移、并发无丢中断、睡眠唤醒、30 min 长稳。回滚：`git revert e27a5bd 82a6f09`。
+## 47. 离线批 4（2026-12-12）：OP-030/021/017/034 合并、canonical 与双门禁汇总
+
+- **动机**：离线批 4 四项独立分支完成后按阶段 4–6 收口：修正设计文档文件名 → 在各自 worktree 内 rebase 到当前主干 → ff-only 合并 → canonical 重建 → EMU-02/EMU-03 双门禁 → 文档留痕。
+- **合并**：顺序 `opt/op-030-usb-dcd` → `opt/op-021-clk-lock`（含 EMU-PROFILE 验证链 `fb2d7cc`）→ `opt/op-017-key-on` → `opt/op-034-crit-sched`；四个 worker 设计文档 `03-design-OP030/021/017/034.md` 统一改名为 `audit/03-design-OP-030/021/017/034.md`（各自 worktree 内 `git mv` + `--amend`）；后三项在各自 worktree 内 `git rebase --onto <当前主干> 76bb3be` 后由主树 ff-only 合并（分支被 worktree 占用，不能在主树直接 rebase）。HEAD **`e27a5bd`**、**148 commits ahead** of `af62335`；批内 14 文件 **+1,096/−53**（10 代码 +358/−53、4 设计文档 +738）。
+- **证据**：固定 `SOURCE_DATE_EPOCH=1700000000` canonical clean build **0 error / 9 warning（=基线）**：`sys` **4,658,640 B** sha `085adc397ccd6c6da3489eee512242ea7f1de935a4e1b64431f80b876bd5e4f4`（四项均只改 loader，**与批 3 逐字节相同**）、`rom.bin` **98,972 B** sha `79f3c2cd5fff63d604311dab2878b93d01d492af733cac4a3f3fa7facbf2bdc4`（**+536 B** = OP-030 +64 + OP-017 0 + OP-034 +368 + OP-021 +104）；`sys.elf` text 4,654,099 / data 4,532 / bss 28,896 / dec 4,687,527；`rom.elf` text 96,856 / data 2,116 / bss 389,244 / dec 488,216；System Symbol Hash `9ac35d6f`；`git diff --check` 与编码门禁通过。
+- **门禁**：EMU-02 `lead-batch4-emu02` **PASS**（90 s、serial 223 行、`Booting…` 2 / `System Booting…` 1 / `SYSTEM STATUS` 2 / `Virtual Memory Enable.` 1、panic/timeout/psense/noSystem/interrupted 全 0、注入 sys sha `085adc39…`、image sha `1ce4d7da…`）；EMU-03 `lead-batch4-emu03` **PASS**（285 s、serial 419 行、shots 3 / distinct 2、golden `desktop2` 3 帧 t=200/230/260 ratio **0.0000**（changed=0/116,289）、crop `22,190,553,409`、markers 全 0）；产物 `out/emu02/runs/lead-batch4-emu02`、`out/emu03/runs/lead-batch4-emu03`。
+- **残余**：真机计数 43→**64**（新增 D-44–D-64：OP-030 6、OP-021 5、OP-017 5、OP-034 5）；`verification/emugii_gate.py` 的 `--profile` 为 opt-in 且默认关闭（门禁行为不变）；四项分别可独立回滚（`git revert` 对应 commit）。
