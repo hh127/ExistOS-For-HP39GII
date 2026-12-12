@@ -141,6 +141,7 @@ void vm_set_irq_num(uint32_t IRQNum, uint32_t r1, uint32_t r2, uint32_t r3)
 /* OP-039: interrupt forwarding observability (tick generation/skips, LLIRQ peak). */
 volatile uint32_t g_tick_gen_cnt = 0;
 volatile uint32_t g_tick_skip_cnt = 0;
+volatile uint32_t g_llirq_overflow_cnt = 0;
 volatile uint32_t g_llirq_max_depth = 0;
 volatile uint32_t g_llirq_reset_drop = 0;
 #endif
@@ -155,7 +156,14 @@ void tickTimer(TimerHandle_t xTimer) {
 #endif
         if (vm_enable_irq) {
             curIRQ.IRQNum = LL_IRQ_TIMER;
-            xQueueSend(LLIRQ_Queue, &curIRQ, portMAX_DELAY);
+            // OP-023: never block the timer daemon on a full LLIRQ queue. A full queue
+            // already means at least 32 pending IRQs; another periodic tick adds no value,
+            // so drop it. Blocking here parks Tmr Svc and every software timer with it.
+            if (xQueueSend(LLIRQ_Queue, &curIRQ, 0) != pdTRUE) {
+#if OP039_ENABLE
+                g_llirq_overflow_cnt++;
+#endif
+            }
         }
 #if OP039_ENABLE
         else {

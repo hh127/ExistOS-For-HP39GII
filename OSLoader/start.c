@@ -92,6 +92,7 @@ extern volatile uint32_t g_tick_gen_cnt;
 extern volatile uint32_t g_tick_skip_cnt;
 extern volatile uint32_t g_llirq_max_depth;
 extern volatile uint32_t g_llirq_reset_drop;
+extern volatile uint32_t g_llirq_overflow_cnt;
 extern volatile uint32_t g_heap_free_min;
 extern volatile uint32_t g_zram_oom_cnt;
 extern volatile uint32_t g_zram_oom_panic_cnt;
@@ -1006,7 +1007,7 @@ void vBatteryMon(void *__n) {
             printf("PF Stats: E:%lu P:%lu D:%lu\n", g_pagefault_enter_cnt, g_pagefault_panic_cnt, g_pagefault_drop_cnt);
 #endif
 #if OP039_ENABLE
-            printf("Queue Stats: SWI MaxDepth:%lu Drops:%lu IO_Timeouts:%lu GPMIWaitTO:%lu IRQMax:%lu IRQResetDrop:%lu TickGen:%lu TickSkip:%lu\n", g_llapi_queue_max, g_llapi_drop_cnt, g_mtd_timeout_cnt, (unsigned long)g_gpmi_spin_timeout_cnt, g_llirq_max_depth, g_llirq_reset_drop, g_tick_gen_cnt, g_tick_skip_cnt);
+            printf("Queue Stats: SWI MaxDepth:%lu Drops:%lu IO_Timeouts:%lu GPMIWaitTO:%lu IRQMax:%lu IRQResetDrop:%lu TickGen:%lu TickSkip:%lu IRQFul:%lu\n", g_llapi_queue_max, g_llapi_drop_cnt, g_mtd_timeout_cnt, (unsigned long)g_gpmi_spin_timeout_cnt, g_llirq_max_depth, g_llirq_reset_drop, g_tick_gen_cnt, g_tick_skip_cnt, g_llirq_overflow_cnt);
 #else
             printf("Queue Stats: SWI MaxDepth:%lu Drops:%lu IO_Timeouts:%lu\n", g_llapi_queue_max, g_llapi_drop_cnt, g_mtd_timeout_cnt);
 #endif
