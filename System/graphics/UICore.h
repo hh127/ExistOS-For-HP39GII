@@ -829,14 +829,16 @@ struct SimpShell {
                 cx = 0;
                 this->scroll(0);
             } else if (s[0] == '\b') {
-                cx--;
-                if (cx < 0) {
-                    cx = CONSW - 1;
+                /* OP-016: cx/cy are uint32_t, so the old `cx--; if (cx < 0)`
+                   never fired: backspace at column 0 wrote lin[cy].col[0xFFFFFFFF]
+                   (about 4 GB past the buffer). Step the cursor back explicitly,
+                   keeping the original "wrap to the end of the previous line"
+                   behaviour, and clamp at the top-left corner. */
+                if (cx > 0) {
+                    cx--;
+                } else if (cy > 0) {
                     cy--;
-                    if (cy < 0) {
-                        cy = 0;
-                        cx = 0;
-                    }
+                    cx = CONSW - 1;
                 }
                 lin[cy].col[cx] = 0;
             } else {

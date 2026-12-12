@@ -1004,10 +1004,14 @@ void keyMsg(uint32_t key, int state) {
                     K(KEY_8, "8", "{", "Q", "q")
                     K(KEY_9, "9", "}", "R", "r")
                     K(KEY_VARS, "~", "`", "A", "a")
-                    K(KEY_MATH, "\b", "$", "B", "b")
+                    /* OP-016: MATH is a menu key; it must not emit '\b' (that
+                       erased the previous cell and underflowed cx at column 0). */
+                    K(KEY_MATH, "", "$", "B", "b")
                     K(KEY_ABC, "\'", "\'", "C", "c")
                     K(KEY_XTPHIN, "X", "e", "D", "d")
-                    K(KEY_BACKSPACE, "\x7F", "\x7F", "\x7F", "\x7F")
+                    /* OP-016: Backspace used to emit DEL (0x7F), which puts()
+                       drew as a glyph instead of deleting. */
+                    K(KEY_BACKSPACE, "\b", "\b", "\b", "\b")
                     K(KEY_SIN, "e", "E", "E", "e")
                     K(KEY_COS, "f", "F", "F", "f")
                     K(KEY_TAN, "g", "G", "G", "g")
