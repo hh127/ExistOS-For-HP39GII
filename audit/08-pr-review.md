@@ -378,3 +378,43 @@
 - **证据**：固定 `SOURCE_DATE_EPOCH=1700000000` canonical clean build **0 error / 9 warning（=基线）**：`sys` 4,658,608 B sha `511e631d040b73c15b506ec6bfa30f6ee2e022f7df8d52c458ac5a4a7f1f4957`（较 `34b2fb1` **+40 B**）、`rom.bin` 97,340 B sha `6fbb7586ef5ba4ec88dd00e25b5fd66a42d899799d2804b114b1973183ce0813`（**+300 B** = OP-023 +44 + OP-014 +256）；`sys.elf` text 4,654,067 / data 4,532 / bss 28,896 / dec 4,687,495；`rom.elf` text 95,224 / data 2,116 / bss 386,780 / dec 484,120；`git diff --check` 与编码门禁通过。
 - **门禁**：EMU-02 `lead-batch1-emu02` **PASS**（90 s、serial 116 行、`Booting…` 2 / `System Booting…` 1 / `SYSTEM STATUS` 1 / `Virtual Memory Enable.` 1、panic/timeout/psense/noSystem/interrupted 全 0）；EMU-03 `lead-batch1-emu03` **PASS**（250 s、serial 165 行、shots 4、golden `desktop2` ok、max_ratio 0.005、distinct_frames 3、markers 全 0、STATUS 2）；产物 `out/emu02/runs/lead-batch1-emu02`、`out/emu03/runs/lead-batch1-emu03`。
 - **残余**：真机计数仍 32（本批未新增）；OP-020 无 OOM 注入、OP-014 `RESTORE_CONTEXT` 缺口、OP-016 闪烁与 `0x7F` 字形、OP-023 串口通知阻塞与队列深度均留待后续批；worker 的 KhiCAS 功能冒烟未由 Lead 复跑（依赖约 5 min 格式化镜像行程，沿用 worker 证据）。
+
+## 38. 安全批（2026-12-12）：OP-013 `checkAddressValid` 取消 loader-RAM 白名单
+
+- **动机**：`vmMgr_checkAddressValid` 旧实现 `if (address < MEMORY_SIZE) return true;`（`OSLoader/VmMgr/vmMgr.c:696`）无条件放行整个 `[0,0x80000)` loader 私有 SRAM（页池/TLSF/TCB），guest 经 LLAPI 可越权读写宿主关键结构。
+- **修复**（`e5ad9d2`，2 文件 **+21/−4**）：新增 header-only 谓词 `llapi_guest_addr_ok()`（`OSLoader/LowLevelAPI/llapi_validate.h:33-39`，判非零/不跨 32 位回绕/不落 loader RAM）；`vmMgr.c:696` 改为 `if (!llapi_guest_addr_ok(address, MEMORY_SIZE)) return false;`，原 mapList+perm 校验保留；调用方仅 `llapi.c` 12 处。
+- **证据**：仓外 ARM 裸机 + qemu semihosting 75 向量 A/B（`out/op013/harness`）：非法放行 **29→0**，34 条合法向量双门臂全接受，`RESULT:PASS`；canonical clean build 0 error / 9 warning，`sys` 逐字节不变、`rom.bin` 97,308 B（worktree 口径）。
+- **门禁**：EMU-02 `op013-emu02` **PASS**（116 行）、EMU-03 `op013-emu03-golden` **PASS**（desktop2 两帧 ratio 0.0000）；批级复验见 §42。
+- **残余**：`LL_SWI_GET_CONTEXT`（`llapi.c:377-388`）仍无校验（写原语）、`RESTORE_CONTEXT` 只校验首地址、`FLASH_PAGE_*` 可 uint32 回绕；真机回归登记 09 D-33。
+
+## 39. 定时批（2026-12-12）：OP-022 1 kHz tick reload 按 32.768 kHz XTAL 标定
+
+- **动机**：`portTIMER_TICK_START` 旧 reload 以 `us/32` 计算（`OSLoader/drivers/timer/stmp_timer.c:65-73`），32 kHz XTAL 单点量化叠加 TIMROT 稳态 `FIXED_COUNT+1` 计数，使 1 kHz tick 实测偏快 +2.4%~5.7%（host 名义 +5.70%）。
+- **修复**（`9026750`，1 文件 **+19/−1**）：reload 改为 `round(us×32768/1e6)−1`（1 kHz → FC=32）；XTAL 选择与 TIMROT 语义依据 `stmp_timer.c:43-44` 与 EmuGII `stmp3770_timer.c:848-857`。
+- **证据**：host A/B 旧 976.58 µs/+2.40% → 新 **1007.0801 µs/992.9697 Hz（−0.7030%）**，为 32 kHz 量化极限（±0.703%）；EMU `EMU-PROFILE` 87 稳态窗中位数 976.5829→**1007.0840 µs/−0.7034%**（与 host 差 0.0004pp）；构建 `rom.bin` +40 B（uint64 libgcc）、`sys` 逐字节不变。
+- **门禁**：EMU-02 `op022-emu02-final3` **PASS**、EMU-03 `op022-emu03-final` **PASS**（ratio 0.0000）；批级复验见 §42。
+- **残余**：`+1` 稳态语义目前只有 EmuGII 定时器模型支持（真机需实测）；全局 tick 变慢约 3.12%；真机 09 D-34（秒表 10 min 对照，回滚 `counts-1u`→`counts`）。
+
+## 40. 调试治理批（2026-12-12）：OP-024 ISR 阻塞式日志改无锁环 + 热路径限频
+
+- **动机**：7 个 ISR 内共 18 处活跃 `printf/INFO`（`HAL/interrupt_up.c`、`stmp_lcdif.c`、`stmp_power.c` 6 处、`stmp_lradc.c`、`stmp_gpmi.c` ISR+DMA 8 处、键盘 `SysIRQ.c:53`），UART 阻塞直接拉长中断时延；电池报告 3 s、PrintTask 10 s 高频刷屏。
+- **修复**（`cef6e4e`，10 文件 **+254/−24**）：`OSLoader/debug.h` +50 / `debug.c` +157 新增 SPSC 32 深事件环（`dbg_isr_log`/`dbg_isr_log_drain`，任务侧单消费者、溢出 `ISRLOG: N event(s) dropped` 可观测），17 处 ISR 打印改投递；键盘 IRQ 改 `g_key_irq_cnt++` 并由 PrintTask 打印；PrintTask 10 s→30 s、电池多行报告 3 s→15 s；PANIC/vectors 故障路径与关键标记保留。
+- **证据**：构建 0 error / 9 warning；`rom.bin` 97,324→**98,068 B**（+744，text +744 / bss −744，合计不变）、`sys` **+16 B**；ISR 内活跃 printf 静态计数 **18→0**、`dbg_isr_log` 17 处（`out/op024/isr_printf_count.txt`）。
+- **门禁**：EMU-02 `op024-emu02` **PASS**（serial 115→95 行、字节 3,376→2,445、markers 一致、新增 `Key IRQ:1`）；EMU-03 golden 有效跑 `op024-emu03-golden`（`f2@142,200,230,260`、600 ms）t=200/230/260 ratio **0.0000**，base A/B 同参数 0.0000 且行数 173→116、字节 5,524→3,060；批级复验见 §42。
+- **残余**：32 深环在风暴+USB Log 挂起时可丢事件（有丢弃行）、延迟 ≤~200 ms、`stub.c` log_buf 任务间竞争为既有、`#ifdef PR_NAND_WR_TIMING_STATUS` 打开时 ISR 仍有阻塞打印、电池粒度下降、"削减空闲唤醒"未实施；真机 09 D-35–D-39。
+
+## 41. 存储批（2026-12-12）：OP-011 FTL sync/clear-all 经 FTL 服务任务串行化
+
+- **动机**：`FTL_Sync` 直接调 `dhara_map_sync`（`OSLoader/HAL/FTL_up.c:405-420`）、`FTL_ClearAllSector` 直接 `dhara_map_clear`，与 FTL 服务任务内的 trim/map 更新并发，journal/map 存在数据竞争（guest `f_sync` × MSC 写）。
+- **修复**（`c575789`，2 文件 **+50/−22**）：两者均投递 `FTL_Operates_Queue`（`FTL_SYNC` 分支既存于 `FTL_up.c:320`；新增 `FTL_CLEAR_ALL` 分支调 `dhara_map_clear`），发送与 notify 双 5 s 超时；`ll_flash_sync`/`ll_flash_page_trim` 的 int 返回与 SWI 契约不变。
+- **证据**：宿主真实 dhara map/journal + RAM NAND 并发 A/B（每轮 128 guest 写 + 128 MSC 写 + 128 sync ×5 轮）：base **5/5 CORRUPT**（VERIFY_MISMATCH 1,3,7,4,1）→ 修复后 **5/5 CLEAN**、NAND_PROG 384、ERASE 32、错误 0（`out/op011/host-ab.log`）；构建 `rom.bin` +300 B、`sys` 逐字节不变。
+- **门禁**：EMU-02 `op011-emu02` **PASS**（115 行）、EMU-03 `op011-emu03-clean` **PASS**（golden ratio 0.0000）；批级复验见 §42。
+- **残余**：5 s 超时为新增行为，真机未测；`FTL_ClearAllSector` 为 void，超时仅 warn；EMU 门禁不压测并发（主证据为宿主 A/B）；真机 09 D-40–D-43。
+
+## 42. 离线批 3（2026-12-12）：OP-013/022/024/011 合并、canonical 与双门禁汇总
+
+- **动机**：离线批 3 四项独立分支完成后按阶段 4–6 收口：rebase 到当前主干 → ff-only 合并 → canonical 重建 → EMU-02/EMU-03 双门禁 → 文档留痕。
+- **合并**：`opt/op-013-addr-validate` → `opt/op-022-tick-calib` → `opt/op-011-ftl-sync` → `opt/op-024-debug-output`；OP-022 只取代码 `9026750`，设计文档由 worker 的 `03-design-OP-0022.md` 改名为 `audit/03-design-OP-022.md`（`6aaf543`）并丢弃其误改的 `TASKS.md`/`09-device-pending.md`；HEAD **`8f38e15`**、**138 commits ahead** of `af62335`；批内 19 文件 **+1,149/−51**（15 代码 +344/−51、4 设计文档 +805）。
+- **证据**：固定 `SOURCE_DATE_EPOCH=1700000000` canonical clean build **0 error / 9 warning（=基线）**：`sys` **4,658,640 B** sha `085adc397ccd6c6da3489eee512242ea7f1de935a4e1b64431f80b876bd5e4f4`（较批 2 **+32 B**）、`rom.bin` **98,436 B** sha `848ed6e27f80de71b258403f9023d88b7acb05bc283b016c3f644264779ac5a0`（**+1,096 B** = OP-022 +40 + OP-011 +300 + OP-024 +744 + OP-013 文本 +12）；`sys.elf` text 4,654,099 / data 4,532 / bss 28,896 / dec 4,687,527；`rom.elf` text 96,320 / data 2,116 / bss 385,684 / dec 484,120；`git diff --check` 与编码门禁通过。
+- **门禁**：EMU-02 `lead-batch3-emu02` **PASS**（90 s、serial 98 行、`Booting…` 2 / `System Booting…` 1 / `SYSTEM STATUS` 1 / `Virtual Memory Enable.` 1、panic/timeout/psense/noSystem/interrupted 全 0、注入 sys sha `085adc39…`、image sha `1ce4d7da…`）；EMU-03 `lead-batch3-emu03` **PASS**（285 s、serial 116 行、shots 3 / distinct 3、golden `desktop2` t=200/230/260 ratio **0.0000**（changed=0/116,289）、crop `22,190,553,409`）；产物 `out/emu02/runs/lead-batch3-emu02`、`out/emu03/runs/lead-batch3-emu03`。
+- **残余**：真机计数 32→**43**（新增 D-33–D-43）；OP-013 `GET_CONTEXT` 缺口、OP-022 真机 `+1` 语义、OP-024 环深度/延迟/空闲唤醒、OP-011 超时与并发压测均留在各自设计文档 §残余；四项均为独立可回滚提交。
