@@ -568,7 +568,6 @@ int vGL_Initialize() {
    * transient 8bpp path allocates the buffer itself (vGL_vscreen). */
   if (!khicas_1bpp) {
     if (!vGL_vscreen()) {
-      vPortFree(screen_1bpp);
       return -1;
     }
     memset(virtual_screen, COLOR_WHITE, VIR_LCD_PIX_H * VIR_LCD_PIX_W);
@@ -579,7 +578,6 @@ int vGL_Initialize() {
   if (!scale_vir_screen) {
     printf("Failed to alloca virtual scale screen memory!\n");
     vPortFree(virtual_screen);
-    vPortFree(screen_1bpp);
     virtual_screen=0;
     return -1;
   }

@@ -581,6 +581,7 @@ bool file_exists(const char * filename){
   printf("f_open:[%s] %d\n",(char *) dest,fr);
   if (fr != FR_OK)
     return false;
+  f_close(&handle);
   return true;
 }
 
@@ -819,7 +820,7 @@ int Bfile_ReadFile_OS(int HANDLE, void *buf, int size, int readpos) {
 #if FS_TYPE == FS_FATFS
     FIL *handle = (FIL *)HANDLE;
     UINT bw;
-    FRESULT fr;
+    FRESULT fr = FR_OK;
     if(!handle)
     {
         printf("VOID POINTER!\n");
@@ -1016,7 +1017,7 @@ void *memory_load(char *adresse) {
     {
         mem = (char *)pvPortMalloc(fSize);
         fr = f_read(f, mem, fSize, &br);
-        if(!fr)
+        if(fr != FR_OK)
         {
             vPortFree(mem);
             vPortFree(f);
