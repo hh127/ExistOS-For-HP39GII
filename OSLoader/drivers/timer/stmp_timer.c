@@ -12,6 +12,19 @@
 
 static uint32_t timer0ReloadVal;
 static uint32_t timer1ReloadVal;
+/* OP-022: timer 0/1 count the 32.768 kHz XTAL (portTimerInit() selects
+ * BV_TIMROT_TIMCTRLn_SELECT__32KHZ_XTAL), so one 32 kHz clock is
+ * 1/32768 s = 30.5176 us. The old "us / 32" used the wrong clock rate
+ * (32 kHz instead of 32.768 kHz) and truncated (1000 us -> 31). Combined with
+ * the wrap semantics below that made the tick 32 clocks = 976.56 us, i.e.
+ * +2.4% fast (EmuGII measured 976.60 us / 1023.96 Hz). The ideal length is
+ * 1000 us / 30.5176 us = 32.768 clocks, rounded to 33; a period of N clocks
+ * is programmed as FIXED_COUNT = N - 1 (the counter holds zero for one clock
+ * before wrapping, matching the EmuGII TIMROT model: stmp3770_timer.c "Wrap
+ * after one period at 0 in periodic mode"), so the reload becomes 32 =>
+ * 33 clocks = 1007.08 us (-0.70%), below 1%.
+ * Keep this the only place that converts a period to a FIXED_COUNT value. */
+#define TIMROT_XTAL_HZ 32768u
 
 void portTimerInit(void)
 {
@@ -66,7 +79,12 @@ bool portSetTimerPeriod(int timer, unsigned int us)
 {
 
 
-        timer0ReloadVal = us/32;
+        uint32_t counts;
+
+        /* round to nearest clock: (us * 32768 / 1e6) + 0.5 */
+        counts = (uint32_t)(((uint64_t)us * TIMROT_XTAL_HZ + 500000u) / 1000000u);
+        /* hardware period = counts + 1 clocks: program counts - 1 (clamped) */
+        timer0ReloadVal = counts ? counts - 1u : 0u;
         return true;
         
 
