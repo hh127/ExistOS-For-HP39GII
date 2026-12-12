@@ -338,3 +338,43 @@
 - **证据**：固定 `SOURCE_DATE_EPOCH=1700000000` clean build **0 error / 9 warning（=基线）**；`sys` 4,658,568 B sha `0e2ed587…`、`rom.bin` 97,040 B sha `0d722293…` 与 OP-036 canonical **逐字节一致**（本 OP 不动固件产物）；`OSLoader.sb` 97,264 B sha `03502509…`（随机 DEK）；manifest `sha256sum -c` **3/3 OK** 无警告；`git diff --check` 通过、编码门禁 OK（351 files）。
 - **门禁**：EMU-02 `lead-op029b-emu02` **PASS**（90 s、473 行、Booting 2/SystemBooting 1/STATUS 6/VMEnable 1、panic/timeout/psense/noSystem/interrupted 全 0、注入 sys sha `0e2ed587…`、image sha `bff2d6c8…`、head `881af96` dirty=False）；真机计数仍 32（无新增项）。
 - **残余**：清单不提供认证/机密性（Q1 已接受）；`OSLoader.sb` 每版随机 DEK/pad 哈希不同（已注明仅参考）；CI 步骤未在本地 runner 复跑（验证的是等价命令）；清单可信度依赖发布渠道（HTTPS/账号）安全。
+
+## 33. 定时批（2026-12-12）：OP-023 定时器 IRQ 队列满时丢弃而非阻塞
+
+- **动机**：`OSLoader/LowLevelAPI/llapi.c:159` 的 `tickTimer()` 在 `LLIRQ_Queue` 满后仍以 `portMAX_DELAY` 阻塞投递，定时器回调被队列消费者节拍绑架——消费者停转时 tick 注入冻结（基线实测冻结）。
+- **修复**（`76e8d22`，2 源码文件 **+11/−2**；docs `7578d2d` = `audit/03-design-OP-023.md` 198 行）：①`llapi.c:144` 新增 `volatile uint32_t g_tick_skip_cnt`（`OP039_ENABLE` 下统计丢弃次数），`llapi.c:159-166` 将 `xQueueSend(LLIRQ_Queue, &curIRQ, portMAX_DELAY)` 改为 timeout 0，满队列即丢弃并计数；②`start.c:95` 增加 `extern`，`start.c:1010` 的 Queue Stats 追加 `IRQFul:%lu`，溢出在既有串口观测块可见。
+- **证据**：TEMP 注入（不提交）消费者停转 + 队列填满：基线 `TickGen` 83→83 冻结；修复后 121→326（**+205**），`IRQFul` 同步 +205（**1:1** 对应丢弃数）——丢帧替代阻塞且计数可观测。
+- **门禁**：worker EMU-02 `op-023-emu02` PASS（117 行）、EMU-03 `op-023-emu03` PASS（golden `desktop2` 两帧 ratio 0.000000、crop 22,190,553,409）；Lead 合并后 canonical 重建与批级双门禁见 §37。
+- **残余**：串口 Rx/Tx 通知（`start.c:671` `tud_cdc_rx_cb` → `llapi.c:201`；`llapi.c:210`）仍为 `portMAX_DELAY`（改前既有，未纳入本 OP）；`LLIRQ_Queue` 深度 32 未调；`IRQFul` 仅在 `OP039_ENABLE` 下可见；真机 tick 节拍长期观测待验证。
+
+## 34. KhiCAS 批（2026-12-12）：OP-020 KhiCAS 桩层野指针 free 与返回值反转修正
+
+- **动机**：`khicas_stub.cpp` 三处手工缺陷——`file_exists` 成功路径未 `f_close`（`:584`）、`Bfile_ReadFile_OS` 的 `fr` 未初始化即参与判断（`:823`）、`memory_load` 以 `if(!fr)` 进入失败分支却释放并返回 NULL（`:1020`，成功读取反而返回 NULL）；`kcasporing_gl.c:570,580` 对固定 VRAM 指针 `screen_1bpp=(char*)0x02000000` 做 `vPortFree`（野指针 free）。
+- **修复**（`01d8402`，2 文件 **+3/−4**；docs `4c06499` = `audit/03-design-OP-020.md` 174 行）：①`file_exists` 成功分支补 `f_close`；②`Bfile_ReadFile_OS` 改为 `FRESULT fr = FR_OK;` 初始化；③`memory_load` 判定改为 `if(fr != FR_OK)`（仅失败时释放并返回 NULL）；④删除两处对固定 VRAM 指针的 `vPortFree`。
+- **证据**：worktree 构建 `sys`/`rom.bin` 与基线**逐字节不变**（0 产物增量，纯缺陷路径修正）；EMU-02 `op-020-emu02b` PASS（114 行）、EMU-03 `op-020-emu03` + golden 两帧 0.0000、另做 KhiCAS 300 s 功能冒烟 PASS（`/xcas/session` 保存与退出正常，退出画面 ratio 0.001462 = OP-009d 基线）。
+- **门禁**：worker 双门禁 + 功能冒烟 PASS；Lead 合并后 canonical 与批级双门禁见 §37（本 OP 不改变产物字节）。
+- **残余**：`lfs` 分支同构 `if(!fr)` 未改（不参与编译）；`fSize==0` 时 `FIL` 句柄泄漏未处理；`Bfile_*` 其余缺陷未穷举；无 OOM 注入验证（改动路径不新增分配，风险上限已评估）。
+
+## 35. 安全批（2026-12-12）：OP-014 慢 SWI 参数校验（SET_CONTEXT / DISPLAY_FLUSH / MEM_PHY_INFO）
+
+- **动机**：三个慢 SWI 直接信任 guest 指针/矩形——`SET_CONTEXT` 整帧 17 字从 guest 指针读取、`DISPLAY_FLUSH` 面板坐标可越界、`MEM_PHY_INFO` 出参可写 loader RAM；无对齐/范围/权限校验，恶意或被破坏的 guest 坐标即可写 loader 内存（`llapi.c:384-403,510-519,718` 区域）。
+- **修复**（`cc91457`，4 文件 **+96/−3**；docs `3ff7b19` = `audit/03-design-OP-014.md` 370 行）：①新增 `OSLoader/LowLevelAPI/llapi_validate.h:1-54` 纯谓词集 `llapi_ptr_aligned`/`llapi_range_no_wrap`/`llapi_guest_words_ok`/`llapi_guest_buf_ok`/`llapi_disp_rect_ok`；②`llapi.c:415-423`（SET_CONTEXT）校验 17 字源帧对齐、guest 映射、非 loader RAM；`llapi.c:521-543`（DISPLAY_FLUSH）先校验矩形再校验 need 缓冲；`llapi.c:743-753`（MEM_PHY_INFO）两出参要求 `PERM_W`、失败时 `*currentCall.pRet=0`；③`OSLoader/HAL/display_up.h:15-19` 上移 `DISP_PANEL_MAX_X/Y` 供校验与驱动共用，`display_up.c:86` 改用同一常量。
+- **证据**：仓外 ARM harness A/B（不提交）：基线放行 19 条非法向量（越界写/未对齐/loader 地址），修复后 **0**；12 条合法向量两臂均接受（无误杀）。
+- **门禁**：worker EMU-02 `op-014-emu02` PASS（116 行；guest 早期 `ll_mem_phy_info` 仍被接受，`Allocate MEM:10/276 KB`）、EMU-03 `op-014-emu03` + golden PASS（两帧 0.0000）；Lead 合并后 canonical `rom.bin` +256 B、批级双门禁见 §37。
+- **残余**：`LL_SWI_RESTORE_CONTEXT`（`llapi.c:384-403`）同构缺口未修（guest 栈帧反向写）；vmMgr 仅校验范围末字节权限，未逐页校验中段；谓词覆盖「形状」不覆盖语义自洽性。
+
+## 36. 图形批（2026-12-12）：OP-016 SimpShell 退格下溢与控制台按键映射
+
+- **动机**：`UICore.h:832-841` 的 `SimpShell::puts()` 处理 `'\b'` 用 `cx--; if(cx<0)cx--;`，而 `cx` 为无符号——`cx<0` 恒假，首列退格把 `cx` 回绕成 4 GiB 级偏移并写 `&lin[7]-1`（列 41 越界）；`UICore.cpp:1007-1012` 控制台键表把 `KEY_MATH` 映射为 `"\b"`、`KEY_BACKSPACE` 映射为 `"\x7F"`，语义错位（MATH 触发退格、Backspace 画字形）。
+- **修复**（`714a7a1`，2 文件 **+15/−9**；docs `3c3ecda` = `audit/03-design-OP-016.md` 261 行）：①`UICore.h:832-848` 改为 `if(cx>0)cx--; else if(cy>0){cy--;cx=CONSW-1;}`（上移一行末列，物理删除语义）；②`UICore.cpp:1007-1014` 键表 `KEY_MATH`→`""`、`KEY_BACKSPACE`→`"\b"`。
+- **证据**：反汇编证明改前无符号比较恒假、改后为真实边界比较；host 纯逻辑 A/B 20,000 条随机序列：越界写 **10,701→0**、错格写 **12,820→0**；EMU 面板注入 A/B：基线按 MATH 后字形落 line6 col41（即 `&lin[7]-1`），修复后落 line7 col0（换行退化正确）。
+- **门禁**：worker EMU-02 `op-016-emu02` PASS、EMU-03 golden 0.0000；Lead 合并后 canonical `sys` +40 B、批级双门禁见 §37。
+- **残余**：`puts()` 每次 refresh 重绘全 12 行的闪烁为改前既有（另案）；`put()` 普通分支仍把 `0x7F` 画为字形（未纳入）；D-24 真机目视待验证。
+
+## 37. 离线批 2（2026-12-12）：OP-023/020/014/016 合并、canonical 与双门禁汇总
+
+- **动机**：离线批 2 四项独立分支完成后按阶段 4–6 收口：rebase 到当前主干 → ff-only 合并 → canonical 重建 → EMU-02/EMU-03 双门禁 → 文档留痕（阶段门控要求逐项实测，不以 worker 证据替代批级门禁）。
+- **合并**：依次 `git rebase --onto` + 主树 `git merge --ff-only`：`7578d2d`（OP-023）→ `4c06499`（OP-020：`01d8402`/`4c06499`）→ `3ff7b19`（OP-014：`cc91457`/`3ff7b19`）→ `3c3ecda`（OP-016：`714a7a1`/`3c3ecda`）；HEAD `3c3ecda`、**129 commits ahead** of `af62335`；批内 13 文件 **+1,128/−18**（9 代码文件 +125/−18、4 设计文档 +1,003）。
+- **证据**：固定 `SOURCE_DATE_EPOCH=1700000000` canonical clean build **0 error / 9 warning（=基线）**：`sys` 4,658,608 B sha `511e631d040b73c15b506ec6bfa30f6ee2e022f7df8d52c458ac5a4a7f1f4957`（较 `34b2fb1` **+40 B**）、`rom.bin` 97,340 B sha `6fbb7586ef5ba4ec88dd00e25b5fd66a42d899799d2804b114b1973183ce0813`（**+300 B** = OP-023 +44 + OP-014 +256）；`sys.elf` text 4,654,067 / data 4,532 / bss 28,896 / dec 4,687,495；`rom.elf` text 95,224 / data 2,116 / bss 386,780 / dec 484,120；`git diff --check` 与编码门禁通过。
+- **门禁**：EMU-02 `lead-batch1-emu02` **PASS**（90 s、serial 116 行、`Booting…` 2 / `System Booting…` 1 / `SYSTEM STATUS` 1 / `Virtual Memory Enable.` 1、panic/timeout/psense/noSystem/interrupted 全 0）；EMU-03 `lead-batch1-emu03` **PASS**（250 s、serial 165 行、shots 4、golden `desktop2` ok、max_ratio 0.005、distinct_frames 3、markers 全 0、STATUS 2）；产物 `out/emu02/runs/lead-batch1-emu02`、`out/emu03/runs/lead-batch1-emu03`。
+- **残余**：真机计数仍 32（本批未新增）；OP-020 无 OOM 注入、OP-014 `RESTORE_CONTEXT` 缺口、OP-016 闪烁与 `0x7F` 字形、OP-023 串口通知阻塞与队列深度均留待后续批；worker 的 KhiCAS 功能冒烟未由 Lead 复跑（依赖约 5 min 格式化镜像行程，沿用 worker 证据）。
