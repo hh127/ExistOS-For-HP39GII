@@ -61,6 +61,9 @@ void LLIO_NotifySerialTxAvailable();
 void LLIRQ_ClearIRQs(void);
 void LLAPI_ClearAPIs();
 bool LLIRQ_enable(bool enable);
+#if OP034_ENABLE
+void LLAPI_SetVMIRQEnable(uint32_t enable);
+#endif
 void LL_Scheduler_(uint32_t exception, uint32_t *SYSContext);
 
 void LL_CheckIRQAndTrap();

@@ -41,6 +41,10 @@
  *----------------------------------------------------------*/
 #include <stdint.h>
 
+/* OP-034: fast critical-section path + lost-tick compensation (0 = upstream behaviour). */
+#ifndef OP034_ENABLE
+#define OP034_ENABLE 1
+#endif
 /* OP-039: observability master switch (0 = no measurement, no output). */
 #ifndef OP039_ENABLE
 #define OP039_ENABLE 1

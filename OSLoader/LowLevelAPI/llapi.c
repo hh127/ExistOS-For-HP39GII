@@ -147,6 +147,28 @@ volatile uint32_t g_llirq_max_depth = 0;
 volatile uint32_t g_llirq_reset_drop = 0;
 #endif
 
+#if OP034_ENABLE
+/* OP-034: lost-tick compensation.
+   A tick the guest cannot take right now - interrupts disabled inside a guest critical
+   section, or the 32-deep LLIRQ queue already full - used to be dropped, so guest time
+   fell behind real time after every such burst. Owe the tick instead and let LLIRQ_task()
+   replay it once the queue is idle and the guest accepts interrupts again. The cap bounds
+   the catch-up burst (64 ticks = 640 ms of guest time) so an overloaded guest cannot
+   livelock replaying ticks. */
+#define OP034_TICK_PENDING_MAX 64
+volatile uint32_t g_tick_pending_cnt = 0;
+volatile uint32_t g_tick_replay_cnt = 0;
+volatile uint32_t g_tick_lost_cnt = 0;
+
+static void llapi_tick_owe(void) {
+    if (g_tick_pending_cnt < OP034_TICK_PENDING_MAX) {
+        g_tick_pending_cnt++;
+    } else {
+        g_tick_lost_cnt++;
+    }
+}
+#endif
+
 void tickTimer(TimerHandle_t xTimer) {
 
     LLIRQ_Info_t curIRQ;
@@ -164,11 +186,22 @@ void tickTimer(TimerHandle_t xTimer) {
 #if OP039_ENABLE
                 g_llirq_overflow_cnt++;
 #endif
+#if OP034_ENABLE
+                /* OP-034: the guest cannot take this tick now; owe it instead of losing it. */
+                llapi_tick_owe();
+#endif
             }
         }
 #if OP039_ENABLE
         else {
             g_tick_skip_cnt++;
+        }
+#endif
+#if OP034_ENABLE
+        if (!vm_enable_irq) {
+            /* OP-034: the guest had interrupts disabled (critical section); owe this tick
+               so it is replayed once the guest lets interrupts back in. */
+            llapi_tick_owe();
         }
 #endif
     }
@@ -234,15 +267,35 @@ void LLIRQ_task(void *pvParameters) {
     LLIRQ_Info_t curIRQ;
     //vTaskDelay(pdMS_TO_TICKS(100));
     for (;;) {
-        while (xQueueReceive(LLIRQ_Queue, &curIRQ, portMAX_DELAY) == pdTRUE) {
-#if OP039_ENABLE
-            {
-                /* P3-8: sample depth including the entry just dequeued. */
-                UBaseType_t qdepth = uxQueueMessagesWaiting(LLIRQ_Queue) + 1;
-                if (qdepth > g_llirq_max_depth) {
-                    g_llirq_max_depth = qdepth;
-                }
+#if OP034_ENABLE
+        BaseType_t from_pending = pdFALSE;
+        if (g_tick_pending_cnt != 0) {
+            /* OP-034: keep real IRQs first; replay an owed tick only when the queue is idle. */
+            if (xQueueReceive(LLIRQ_Queue, &curIRQ, 0) != pdTRUE) {
+                curIRQ.IRQNum = LL_IRQ_TIMER;
+                curIRQ.r1 = 0;
+                curIRQ.r2 = 0;
+                curIRQ.r3 = 0;
+                from_pending = pdTRUE;
             }
+        } else
+#endif
+        {
+            if (xQueueReceive(LLIRQ_Queue, &curIRQ, portMAX_DELAY) != pdTRUE) {
+                continue;
+            }
+        }
+#if OP039_ENABLE
+#if OP034_ENABLE
+        if (!from_pending)
+#endif
+        {
+            /* P3-8: sample depth including the entry just dequeued. */
+            UBaseType_t qdepth = uxQueueMessagesWaiting(LLIRQ_Queue) + 1;
+            if (qdepth > g_llirq_max_depth) {
+                g_llirq_max_depth = qdepth;
+            }
+        }
 #endif
             //vTaskSuspendAll();
             /*
@@ -286,7 +339,12 @@ void LLIRQ_task(void *pvParameters) {
 
             vTaskExitCritical();
             //xTaskResumeAll();
-        }
+#if OP034_ENABLE
+            if (from_pending) {
+                g_tick_pending_cnt--;
+                g_tick_replay_cnt++;
+            }
+#endif
     }
 }
 
@@ -296,10 +354,30 @@ bool LLIRQ_enable(bool enable) {
     return ret;
 }
 
+#if OP034_ENABLE
+/* OP-034: fast path for the guest's ll_enable_irq() SWI.
+   Entering/leaving a guest critical section toggles this single flag through a SWI; the
+   slow path queued it to LLAPI Svc, which suspends and resumes the guest task (and forces
+   a scheduler pass) for one store. This runs from the SWI exception with host interrupts
+   masked, so it is atomic with respect to tickTimer()/LLIRQ_task(), and the guest cannot
+   resume before the store retires - the same ordering the slow path provided. The slow
+   LL_SWI_ENABLE_IRQ case in LLAPI_Task() is kept as a fallback. */
+void LLAPI_SetVMIRQEnable(uint32_t enable) {
+    vm_enable_irq = (enable != 0);
+}
+#endif
+
 void LLIRQ_ClearIRQs() {
     if (LLIRQ_Queue) {
 #if OP039_ENABLE
         g_llirq_reset_drop += (uint32_t)uxQueueMessagesWaiting(LLIRQ_Queue);
+#endif
+#if OP034_ENABLE
+        /* OP-034: a reset guest must not receive ticks owed to the previous context. */
+#if OP039_ENABLE
+        g_llirq_reset_drop += g_tick_pending_cnt;
+#endif
+        g_tick_pending_cnt = 0;
 #endif
         xQueueReset(LLIRQ_Queue);
     }

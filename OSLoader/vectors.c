@@ -197,6 +197,17 @@ void volatile arm_do_swi(uint32_t SWINum, uint32_t *pRegFram) {
     case 0xAC:
     case 0:
     case 0xEE:
+#if OP034_ENABLE
+        /* OP-034: ll_enable_irq() only toggles one loader-side flag. Run it here instead of
+           queueing it to LLAPI Svc, which suspends and resumes the guest task and forces a
+           scheduler pass for a single store. This executes in the SWI exception with host
+           interrupts masked, so it is atomic against tickTimer()/LLIRQ_task() and takes
+           effect before the guest resumes. Other slow SWIs keep the queued path. */
+        if (SWINum == LL_SWI_ENABLE_IRQ) {
+            LLAPI_SetVMIRQEnable(pRegFram[0 + 2]);
+            break;
+        }
+#endif
         // vm_in_exception = true;
         currentCall.task = xTaskGetCurrentTaskHandle();
         currentCall.SWINum = SWINum;

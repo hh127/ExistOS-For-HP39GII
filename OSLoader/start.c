@@ -87,6 +87,13 @@ extern volatile uint32_t g_flush_bytes;
 extern volatile uint32_t g_flush_rect_max;
 extern volatile uint32_t g_lcd_wait_to_cnt;
 
+#if OP034_ENABLE
+/* OP-034: tick-loss compensation observability. */
+extern volatile uint32_t g_tick_pending_cnt;
+extern volatile uint32_t g_tick_replay_cnt;
+extern volatile uint32_t g_tick_lost_cnt;
+#endif
+
 #if OP039_ENABLE
 extern volatile uint32_t g_tick_gen_cnt;
 extern volatile uint32_t g_tick_skip_cnt;
@@ -1022,6 +1029,9 @@ void vBatteryMon(void *__n) {
 #endif
 #if OP039_ENABLE
             printf("Queue Stats: SWI MaxDepth:%lu Drops:%lu IO_Timeouts:%lu GPMIWaitTO:%lu IRQMax:%lu IRQResetDrop:%lu TickGen:%lu TickSkip:%lu IRQFul:%lu\n", g_llapi_queue_max, g_llapi_drop_cnt, g_mtd_timeout_cnt, (unsigned long)g_gpmi_spin_timeout_cnt, g_llirq_max_depth, g_llirq_reset_drop, g_tick_gen_cnt, g_tick_skip_cnt, g_llirq_overflow_cnt);
+#if OP034_ENABLE
+            printf("Tick Stats: Pend:%lu Rep:%lu Lost:%lu\n", g_tick_pending_cnt, g_tick_replay_cnt, g_tick_lost_cnt);
+#endif
 #else
             printf("Queue Stats: SWI MaxDepth:%lu Drops:%lu IO_Timeouts:%lu\n", g_llapi_queue_max, g_llapi_drop_cnt, g_mtd_timeout_cnt);
 #endif
