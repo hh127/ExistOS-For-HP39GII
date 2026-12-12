@@ -95,6 +95,20 @@ Golden sets shipped: `desktop2` (boot to desktop, 3 frames). The historical gate
 ratio of 0.0000 for unchanged builds and 0.001462 (170/116,289 px) as the OP-009d visual
 baseline.
 
+Opt-in evidence helpers (default behaviour unchanged when unused):
+
+* `--expect-marker TEXT=N` (repeatable) asserts a count of a serial marker, e.g.
+  `--expect-marker "KhiCAS STACK ADDR=1"`; rows land in `result.json` under `expect`
+  (`null` when unused) and a miss fails the run.
+* `combo:K1+K2@<sec>` holds `K1` down, presses `K2` `--combo-gap-ms` (default 1200)
+  later, then releases both; the second key is held for `--key-hold-ms`. This is needed
+  for loader chords such as ON+F5 (Device Maintenance Menu), which require ON held while
+  F5 goes down; a plain `<key>@<sec>` press cannot express that.
+
+A 4-frame extension set (`e03-khicas-260`: desktop 200/230/260 + KhiCAS banner 300) is
+generated outside the repository and is not shipped; generation and verification commands
+are recorded in `audit/04-emu-harness-E01E02E03E06.md`.
+
 ## Refreshing the pins
 
 Pins change only when the external emulator or the NAND fixture changes:
