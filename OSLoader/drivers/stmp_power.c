@@ -26,22 +26,23 @@ void portChargeEnable(bool enable)
 
 void portPowerIRQ(uint32_t nirq)
 {
+    /* OP-024: deferred logging, no printf in IRQ context. */
     switch (nirq)
     {
     case HW_IRQ_VDD5V:
-        INFO("USB 5V Connect\\Disconnect\n");
+        dbg_isr_log(DBG_EVT_PWR_VDD5V, 0, 0);
         break;
     case HW_IRQ_VDD18_BRNOUT:
-        INFO("VDD 1.8v Brownout\n");
+        dbg_isr_log(DBG_EVT_PWR_VDD18_BO, 0, 0);
         break;
     case HW_IRQ_VDDD_BRNOUT:
-        INFO("VDDD Brownout\n");
+        dbg_isr_log(DBG_EVT_PWR_VDDD_BO, 0, 0);
         break;
     case HW_IRQ_VDDIO_BRNOUT:
-        INFO("VDDIO Brownout\n");
+        dbg_isr_log(DBG_EVT_PWR_VDDIO_BO, 0, 0);
         break;
     case HW_IRQ_BATT_BRNOUT:
-        INFO("BAT Brownout\n");
+        dbg_isr_log(DBG_EVT_PWR_BATT_BO, 0, 0);
         break;
     case 63:
        
@@ -56,7 +57,7 @@ void portPowerIRQ(uint32_t nirq)
         HW_POWER_CTRL.B.VDDD_BO_IRQ = 0;
         HW_POWER_CTRL.B.VDDIO_BO_IRQ = 0;
         HW_POWER_CTRL.B.BATT_BO_IRQ = 0;
-        INFO("portPowerIRQ\n");
+        dbg_isr_log(DBG_EVT_PWR_SUM, 0, 0);
         break;
     }
 

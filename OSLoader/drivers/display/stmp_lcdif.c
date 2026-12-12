@@ -337,9 +337,11 @@ static void LCDIF_ReadDAT(uint8_t *dat, uint32_t len) {
 
 void portDISP_ISR() {
     if (!BF_RD(APBH_CTRL1, CH0_CMDCMPLT_IRQ)) {
-        INFO("LCDIF ERR IRQ, Overflow:%d, Underflow:%d\n",
-             BF_RD(LCDIF_CTRL1, OVERFLOW_IRQ),
-             BF_RD(LCDIF_CTRL1, UNDERFLOW_IRQ));
+        /* OP-024: deferred logging; printf() busy-waits on the UART and
+           newlib stdio is not re-entrant, so it must not run in IRQ context. */
+        dbg_isr_log(DBG_EVT_LCDIF_ERR,
+                    BF_RD(LCDIF_CTRL1, OVERFLOW_IRQ),
+                    BF_RD(LCDIF_CTRL1, UNDERFLOW_IRQ));
         BF_CLR(LCDIF_CTRL1, OVERFLOW_IRQ);
         BF_CLR(LCDIF_CTRL1, UNDERFLOW_IRQ);
     }

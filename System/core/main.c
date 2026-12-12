@@ -30,6 +30,9 @@
 //#include "mpy_port.h"
 void check_emulator_status();
 
+/* OP-024: keyboard IRQ counter incremented in SysIRQ.c (no printf in IRQ). */
+extern volatile uint32_t g_key_irq_cnt;
+
 uint32_t OnChipMemorySize = BASIC_RAM_SIZE;
 uint32_t SwapMemorySize = 0;
 uint32_t TotalAllocatableSize = BASIC_RAM_SIZE;
@@ -116,6 +119,7 @@ void printTaskList() {
     vTaskGetRunTimeStats((char *)&pcWriteBuffer);
     printf("%s\n", pcWriteBuffer);
     printf("Status:  X-Running  R-Ready  B-Block  S-Suspend  D-Delete\n");
+    printf("Key IRQ:%lu\n", (unsigned long)g_key_irq_cnt);
 
     uint32_t free, total;
     float mem_cmpr = ll_mem_comprate();
@@ -145,9 +149,12 @@ void printTaskList() {
 }
 
 void vTask1(void *par1) {
+    /* OP-024: PrintTask keeps full, human-readable output but at 1/3 the rate
+       (10 s -> 30 s).  The first dump still happens immediately at boot, which
+       is what the EMU-02 "SYSTEM STATUS" marker relies on. */
     while (1) {
         printTaskList();
-        vTaskDelay(pdMS_TO_TICKS(10000));
+        vTaskDelay(pdMS_TO_TICKS(30000));
     }
 }
 

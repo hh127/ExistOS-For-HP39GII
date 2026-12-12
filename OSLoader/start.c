@@ -984,7 +984,10 @@ void vBatteryMon(void *__n) {
             }
         }
 
-        if (t % 3 == 0) {
+        /* OP-024: rate-limit the battery/temperature report from 3 s to 15 s.
+           The 1 s sampling and the fuel-gauge indicator update below are
+           unchanged: charging safety does not rely on this print. */
+        if (t % 15 == 0) {
 
             g_core_temp = coreTemp;
             g_batt_volt = batt_voltage;
@@ -1071,6 +1074,9 @@ void TaskUSBLog(void *_) {
 
     vTaskDelay(pdMS_TO_TICKS(2000));
     for (;;) {
+        /* OP-024: flush events recorded by dbg_isr_log() in IRQ context.
+           This task is the only consumer, so the ring needs no lock. */
+        dbg_isr_log_drain();
 
         int ava;
         if (g_CDC_TransTo == CDC_PATH_LOADER) {

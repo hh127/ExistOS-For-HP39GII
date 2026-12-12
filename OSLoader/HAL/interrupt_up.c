@@ -147,7 +147,8 @@ void up_isr(void) {
         break;
 #endif
     default:
-        INFO("ERR IRQNum:%d\n", CurrentIRQNumber);
+        /* OP-024: unhandled vector -> deferred event, no printf in IRQ context. */
+        dbg_isr_log(DBG_EVT_IRQ_UNKNOWN, (uint32_t)CurrentIRQNumber, 0);
     }
 
     portAckIRQ(CurrentIRQNumber);
