@@ -111,6 +111,11 @@ jobs:
         done
         # SB packaging is recorded but not gated yet (sbtools host randomness)
         sha256sum build/OSLoader/OSLoader.sb build-repro/OSLoader/OSLoader.sb
+    - name: Generate release SHA-256 manifest
+      run: |
+        cmake --build build --target release-manifest
+        cat build/release-manifest.sha256
+
     - name: Create GitHub release
       if: github.ref_name == 'main'
       uses: marvinpinto/action-automatic-releases@latest
@@ -123,6 +128,7 @@ jobs:
           build/System/ExistOS.sys
           build/OSLoader/OSLoader.sb
           build/System/sys_symtab.txt
+          build/release-manifest.sha256
     - name: Upload Build outputs
       if: github.ref_name != 'main'
       uses: actions/upload-artifact@v4
@@ -132,3 +138,4 @@ jobs:
           build/System/ExistOS.sys
           build/OSLoader/OSLoader.sb
           build/System/sys_symtab.txt
+          build/release-manifest.sha256

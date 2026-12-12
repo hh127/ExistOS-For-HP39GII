@@ -13,6 +13,9 @@ This firmware project is created by a group of calculator enthusiasts, using lib
 
 Refer to the [Install Guide](#only-installing) for installing procedures.
 
+> **Signature status (2026-12-12):** the published firmware is a **development / unsigned image**. The build only runs `elftosb -z` (a public all-zero key), so the image provides **neither authenticity nor confidentiality** -- it is not signed firmware. After downloading, verify `System/ExistOS.sys` and `OSLoader/rom.bin` against the published `release-manifest.sha256`; see [`audit/03-design-OP-029.md`](audit/03-design-OP-029.md) for the threat model and evidence.
+
+
 # Note: The following features mainly applies to Build 70 and older versions.
 
 ## Contents
