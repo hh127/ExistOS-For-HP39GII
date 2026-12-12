@@ -10,6 +10,7 @@
 
 #include "llapi.h"
 #include "llapi_code.h"
+#include "llapi_validate.h"
 #include "mapList.h"
 //#include "mem_malloc.h"
 #include "mmu.h"
@@ -693,8 +694,14 @@ static inline int save_cache_page(CachePageInfo_t *cache_page) {
 #endif
 
 bool inline __attribute__((target("thumb"))) vmMgr_checkAddressValid(uint32_t address, uint32_t perm) {
-    if (address < MEMORY_SIZE) {
-        return true;
+    /* OP-013: [0, MEMORY_SIZE) is the loader's private on-chip SRAM (VM page
+       pool, TLSF heap, TCBs and exception stacks). It is never
+       guest-addressable: guest pointers always live in the mapped VROM/VRAM
+       windows starting at 0x00100000. The old code returned true here
+       regardless of perm, so any slow-SWI pointer below 512 KiB could read
+       or write loader RAM. */
+    if (!llapi_guest_addr_ok(address, MEMORY_SIZE)) {
+        return false;
     }
 #if (VMRAM_USE_FTL == 0)
     if ((address >= VM_RAM_BASE) && (address <= VM_RAM_BASE + VM_RAM_SIZE_NONE_FTL)) {

@@ -5,8 +5,9 @@
 #include <stdbool.h>
 
 /*
- * OP-014: pure argument predicates shared by the slow-SWI gates in llapi.c
- * (SET_CONTEXT, DISPLAY_FLUSH, MEM_PHY_INFO).
+ * OP-014/OP-013: pure argument predicates shared by the slow-SWI gates in
+ * llapi.c (SET_CONTEXT, DISPLAY_FLUSH, MEM_PHY_INFO) and by
+ * vmMgr_checkAddressValid() (OP-013).
  *
  * The firmware pairs each predicate with vmMgr_checkAddressValid(..., PERM_*):
  * the predicate rejects bad geometry, alignment and loader-RAM/NULL pointers
@@ -26,6 +27,15 @@ static inline bool llapi_ptr_aligned(uint32_t addr) {
  * size == 0 is rejected. */
 static inline bool llapi_range_no_wrap(uint32_t addr, uint32_t size) {
     return (size != 0u) && ((addr + (size - 1u)) >= addr);
+}
+
+/* True when addr is outside the loader's private RAM window [0, min_addr):
+ * guest-visible addresses always start at MEMORY_SIZE (512 KiB, see
+ * include/MemLayout.h LDR_RAM_SIZE). OP-013: vmMgr_checkAddressValid()
+ * uses this to keep the loader page pool, TLSF heap and TCBs out of reach
+ * of guest-supplied pointers even when perm is PERM_R. */
+static inline bool llapi_guest_addr_ok(uint32_t addr, uint32_t min_addr) {
+    return addr >= min_addr;
 }
 
 /* True when addr may hold a guest 32-bit word buffer of 'words' words:
