@@ -859,8 +859,19 @@ void __attribute__((target("thumb"))) vMainThread_thumb_entry(void *pvParameters
             for (int y = 0; y < 128; y += 2) {
                 DisplayReadArea(0, y, 255, y + 2, vramBuf, true);
 
-                tud_cdc_write(vramBuf, 256 * 3);
-                tud_cdc_write_flush();
+                uint32_t sent = 0;
+                uint32_t idle = 0;
+                while (sent < 256 * 3) {
+                    uint32_t n = tud_cdc_write(vramBuf + sent, 256 * 3 - sent);
+                    sent += n;
+                    tud_cdc_write_flush();
+                    if (n == 0 && ++idle > 100) {
+                        break; // bounded: host not draining, drop frame instead of blocking
+                    }
+                    if (n == 0) {
+                        vTaskDelay(pdMS_TO_TICKS(2));
+                    }
+                }
                 vTaskDelay(pdMS_TO_TICKS(15));
             }
 
@@ -1096,7 +1107,7 @@ void TaskUSBLog(void *_) {
 
                 } else if (log_j > log_i) {
                     if (SYS_LOG_BUFSIZE - log_j <= ava) {
-                        tud_cdc_write(&log_buf[log_j], SYS_LOG_BUFSIZE - log_j + 1);
+                        tud_cdc_write(&log_buf[log_j], SYS_LOG_BUFSIZE - log_j);
                         tud_cdc_write_flush();
                         log_j = 0;
                     } else {

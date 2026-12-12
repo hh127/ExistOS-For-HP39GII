@@ -74,6 +74,7 @@ enum {
 #define PORTSC1_PORT_SPEED_POS    26
 
 enum {
+  PORTSC1_CONNECT_STATUS_CHANGE  = TU_BIT(1),
   PORTSC1_CURRENT_CONNECT_STATUS = TU_BIT(0),
   PORTSC1_FORCE_PORT_RESUME      = TU_BIT(6),
   PORTSC1_SUSPEND                = TU_BIT(7),
@@ -409,15 +410,15 @@ void dcd_int_handler(uint8_t rhport) {
         }
     }
 
-    // TODO disconnection does not generate interrupt !!!!!!
-    //	if (int_status & INTR_PORT_CHANGE)
-    //	{
-    //	  if ( !(dcd_reg->PORTSC1 & PORTSC1_CURRENT_CONNECT_STATUS) )
-    //	  {
-    //      dcd_event_t event = { .rhport = rhport, .event_id = DCD_EVENT_UNPLUGGED };
-    //      dcd_event_handler(&event, true);
-    //	  }
-    //	}
+    if (int_status & INTR_PORT_CHANGE) {
+        uint32_t const portsc = dcd_reg->PORTSC1;
+        // Write the read value back so host-mode RW fields (PP/FPR/SUSP) survive;
+        // only CSC (W1C) is acknowledged.
+        dcd_reg->PORTSC1 = portsc | PORTSC1_CONNECT_STATUS_CHANGE;
+        if (!(portsc & PORTSC1_CURRENT_CONNECT_STATUS)) {
+            dcd_event_bus_signal(rhport, DCD_EVENT_UNPLUGGED, true);
+        }
+    }
 
     if (int_status & INTR_USB) {
         uint32_t const edpt_complete = dcd_reg->ENDPTCOMPLETE;
@@ -510,10 +511,15 @@ void dcd_int_disable (uint8_t rhport)
 // Receive Set Address request, mcu port must also include status IN response
 void dcd_set_address (uint8_t rhport, uint8_t dev_addr)
 {
-    dcd_edpt_xfer(rhport, tu_edpt_addr(0, TUSB_DIR_IN), NULL, 0);
-
     dcd_registers_t *dcd_reg = _dcd_controller[rhport].regs;
+
+    // Stage the new address first (USBADRA=1): the controller loads it only
+    // after the EP0 IN status stage is ACKed. Writing it after priming the
+    // status transfer can lose the staged write if the host ACKs first.
     dcd_reg->DEVICEADDR = (dev_addr << 25) | TU_BIT(24);
+
+    // Prime the zero-length IN status stage.
+    dcd_edpt_xfer(rhport, tu_edpt_addr(0, TUSB_DIR_IN), NULL, 0);
 }
 
 // Wake up host
@@ -594,15 +600,13 @@ bool dcd_edpt_xfer (uint8_t rhport, uint8_t ep_addr, uint8_t * buffer, uint16_t 
     #include "board_up.h"
     if (epnum == 0) {
         // follows UM 24.10.8.1.1 Setup packet handling using setup lockout mechanism
-        // wait until ENDPTSETUPSTAT before priming data/status in response TODO add time out
-        uint32_t start = portBoardGetTime_s();
+        // Wait for the latched SETUP to be consumed. Bounded to 1 ms: a stuck
+        // controller must not block tud_task() for seconds.
+        uint32_t const start = portBoardGetTime_us();
         while (dcd_reg->ENDPTSETUPSTAT & TU_BIT(0)) {
-            if(portBoardGetTime_s() - start > 3)
-            {
-                printf("USB TIME OUT!!\n");
+            if (portBoardGetTime_us() - start > 1000) {
                 break;
             }
-            
         }
     }
 
