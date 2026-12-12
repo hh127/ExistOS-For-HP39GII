@@ -35,9 +35,11 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -65,6 +67,13 @@ MARKERS = [
     "No System Installed",
     "Boot Interrupted",
 ]
+
+# EMU-PROFILE (--profile): opt-in, additive A/B evidence only. The flag changes
+# how the serial stream is collected (piped, so each line keeps its arrival
+# time) and never touches the gate checks, so default runs stay byte-identical.
+PROFILE_MILESTONES = MARKERS[:4]
+PROFILE_FREQ_RE = re.compile(r"^(HCLK|CPU) Freq:\s*(\d+) MHz")
+PROFILE_TICK_RE = re.compile(r"TickGen:(\d+) TickSkip:(\d+)")
 
 
 def now_iso():
@@ -216,7 +225,52 @@ def kill_tree(proc):
         pass
 
 
-def emu_run(qemu, rom, image, serial, seconds):
+def emu_run_profile(args, serial, err_path, seconds):
+    """EMU-PROFILE run: serial is piped so each line keeps its arrival time."""
+    t0 = time.time()
+    timeline = []
+    with open(err_path, "wb") as se:
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=se,
+                                stdin=subprocess.DEVNULL, env=child_env())
+        fd = proc.stdout.fileno()
+
+        def reader():
+            pending = bytearray()
+            while True:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                pending.extend(chunk)
+                while True:
+                    idx = pending.find(b"\n")
+                    if idx < 0:
+                        break
+                    timeline.append((time.time() - t0, bytes(pending[:idx + 1])))
+                    del pending[:idx + 1]
+            if pending:
+                timeline.append((time.time() - t0, bytes(pending)))
+
+        worker = threading.Thread(target=reader)
+        worker.start()
+        alive = True
+        try:
+            proc.wait(timeout=seconds)
+            alive = False
+        except subprocess.TimeoutExpired:
+            kill_tree(proc)
+        worker.join(timeout=10)
+        elapsed = time.time() - t0
+        proc.stdout.close()
+    with open(serial, "wb") as so:
+        for _, chunk in timeline:
+            so.write(chunk)
+    err_bytes = os.path.getsize(err_path) if os.path.isfile(err_path) else 0
+    return {"log": serial, "stderr": err_path, "seconds": int(elapsed),
+            "killed_alive": alive, "serial_lines": len(timeline),
+            "stderr_bytes": err_bytes, "exit_code": proc.returncode,
+            "profile": build_profile(timeline, elapsed)}
+
+def emu_run(qemu, rom, image, serial, seconds, profile=False):
     err_path = serial + ".stderr.txt"
     for p in (serial, err_path):
         if os.path.exists(p):
@@ -225,6 +279,8 @@ def emu_run(qemu, rom, image, serial, seconds):
             "-drive", "file=%s,if=none,format=raw,snapshot=on" % image.replace("\\", "/"),
             "-display", "none", "-monitor", "none", "-serial", "stdio"]
     t0 = time.time()
+    if profile:
+        return emu_run_profile(args, serial, err_path, seconds)
     with open(serial, "wb") as so, open(err_path, "wb") as se:
         proc = subprocess.Popen(args, stdout=so, stderr=se, stdin=subprocess.DEVNULL,
                                 env=child_env())
@@ -254,6 +310,38 @@ def read_serial(path):
 
 def count_markers(text):
     return {k: text.count(k) for k in MARKERS}
+
+def build_profile(timeline, elapsed):
+    """Summarise the (timestamp, raw line) timeline captured by emu_run_profile."""
+    milestones = {}
+    freqs = []
+    ticks = []
+    for t, raw in timeline:
+        line = raw.decode("utf-8", "replace").strip()
+        for marker in PROFILE_MILESTONES:
+            if marker in line and marker not in milestones:
+                milestones[marker] = round(t, 3)
+        match = PROFILE_FREQ_RE.search(line)
+        if match:
+            freqs.append({"t": round(t, 3), "clk": match.group(1),
+                          "mhz": int(match.group(2))})
+        match = PROFILE_TICK_RE.search(line)
+        if match:
+            ticks.append({"t": round(t, 3), "tickgen": int(match.group(1)),
+                          "tickskip": int(match.group(2))})
+    tick = None
+    if len(ticks) >= 2:
+        first, last = ticks[0], ticks[-1]
+        span = last["t"] - first["t"]
+        if span > 0:
+            tick = {"first": first, "last": last, "span_s": round(span, 3),
+                    "tick_rate_hz": round((last["tickgen"] - first["tickgen"]) / span, 3)}
+    return {"seconds": round(elapsed, 3),
+            "serial_lines": len(timeline),
+            "lines_per_second": round(len(timeline) / elapsed, 3) if elapsed > 0 else None,
+            "milestones": milestones,
+            "freq": freqs,
+            "tick": tick}
 
 
 def emit(result, run_dir):
@@ -295,6 +383,8 @@ def main():
                     help="only resolve and validate the environment, print JSON")
     ap.add_argument("--strict-lock", action="store_true",
                     help="treat a qemu version mismatch as an error")
+    ap.add_argument("--profile", action="store_true",
+                    help="EMU-PROFILE: capture boot/frequency timeline (A/B evidence only)")
     args = ap.parse_args()
 
     repo = os.path.abspath(args.repo)
@@ -327,7 +417,7 @@ def main():
         "git_head": git(repo, "rev-parse", "--short", "HEAD"),
         "git_dirty": bool(git(repo, "status", "--porcelain=v1")),
         "build": None, "inject": None, "run": None, "markers": None, "checks": None,
-        "verdict": "FAIL", "exit_code": 1, "baseline": None,
+        "verdict": "FAIL", "exit_code": 1, "baseline": None, "profile": None,
         "lock": lock, "artifacts": {"run_dir": run_dir},
     }
 
@@ -357,10 +447,18 @@ def main():
 
     print("== run (%ds)" % args.seconds)
     serial = os.path.join(run_dir, "serial.log")
-    result["run"] = emu_run(args.qemu, rom, result["inject"]["image"], serial, args.seconds)
+    result["run"] = emu_run(args.qemu, rom, result["inject"]["image"], serial, args.seconds,
+                            profile=args.profile)
     result["markers"] = count_markers(read_serial(serial))
     result["artifacts"]["serial_log"] = serial
     result["artifacts"]["stderr_log"] = serial + ".stderr.txt"
+    result["profile"] = (result["run"] or {}).get("profile")
+    if args.profile:
+        profile_path = os.path.join(run_dir, "profile.json")
+        with open(profile_path, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(result["profile"], fh, indent=2, ensure_ascii=False)
+            fh.write("\n")
+        result["artifacts"]["profile_json"] = profile_path
 
     if args.baseline_rom and args.baseline_sys:
         print("== baseline run (A/B)")
@@ -375,11 +473,18 @@ def main():
                 fh.seek(off)
                 fh.write(blob)
             b_serial = os.path.join(run_dir, "serial-baseline.log")
-            b_run = emu_run(args.qemu, args.baseline_rom, b_image, b_serial, args.seconds)
+            b_run = emu_run(args.qemu, args.baseline_rom, b_image, b_serial, args.seconds,
+                            profile=args.profile)
             result["baseline"] = {
                 "rom": args.baseline_rom, "sys": args.baseline_sys,
                 "sys_bytes": len(bdata), "sys_sha256": sha256(args.baseline_sys),
                 "run": b_run, "markers": count_markers(read_serial(b_serial))}
+            if args.profile and b_run.get("profile"):
+                b_profile = os.path.join(run_dir, "profile-baseline.json")
+                with open(b_profile, "w", encoding="utf-8", newline="\n") as fh:
+                    json.dump(b_run["profile"], fh, indent=2, ensure_ascii=False)
+                    fh.write("\n")
+                result["artifacts"]["baseline_profile_json"] = b_profile
             result["artifacts"]["baseline_serial_log"] = b_serial
         except Exception as exc:
             result["baseline"] = {"ok": False, "error": str(exc)}
@@ -413,6 +518,9 @@ def main():
     print("panic=%d timeout=%d psense=%d noSystem=%d interrupted=%d"
           % (m["System Panic"], m["MTD Waiting Timeout"], m["psense compare ERROR"],
              m["No System Installed"], m["Boot Interrupted"]))
+    if args.profile:
+        print("PROFILE " + json.dumps(result["profile"], ensure_ascii=False,
+                                     separators=(",", ":")))
     print("result_json=" + os.path.join(run_dir, "result.json"))
     emit(result, run_dir)
     return result["exit_code"]
