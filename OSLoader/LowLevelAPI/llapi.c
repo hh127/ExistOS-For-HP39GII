@@ -12,6 +12,7 @@
 
 #include "llapi.h"
 #include "llapi_code.h"
+#include "llapi_validate.h"
 
 #include "../debug.h"
 
@@ -411,6 +412,15 @@ void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
             }
 
             case LL_SWI_SET_CONTEXT: {
+                /* OP-014: the guest supplies the 17-word register frame that the loader
+                   copies into the loader-side context; reject NULL, loader-RAM and
+                   unmapped/misaligned sources instead of loading them. */
+                if ((!llapi_guest_words_ok(currentCall.para0, 17u, MEMORY_SIZE)) ||
+                    (!vmMgr_checkAddressValid(currentCall.para0, PERM_R)) ||
+                    (!vmMgr_checkAddressValid(currentCall.para0 + 17u * 4u - 1u, PERM_R))) {
+                    LLAPI_INFO("SET_CONTEXT rejected:%08x\n", currentCall.para0);
+                    break;
+                }
                 uint32_t *from_addr = (uint32_t *)currentCall.para0;
                 /*
                                 uint32_t moved[17];
@@ -508,6 +518,20 @@ void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
                 uint16_t y0 = currentCall.para2;
                 uint16_t x1 = currentCall.para3;
                 uint16_t y1 = ((uint32_t *)currentCall.sp)[0] - 0;
+
+                /* OP-014: reject rectangles outside the logical panel and guest buffers
+                   that do not cover the rectangle before the driver or the flush
+                   accounting sees them. */
+                if (!llapi_disp_rect_ok(x0, y0, x1, y1, DISP_PANEL_MAX_X, DISP_PANEL_MAX_Y)) {
+                    LLAPI_INFO("DISPLAY_FLUSH rejected rect:%u,%u-%u,%u\n", (uint32_t)x0, (uint32_t)y0, (uint32_t)x1, (uint32_t)y1);
+                    break;
+                }
+                uint32_t need = ((uint32_t)x1 - x0 + 1u) * ((uint32_t)y1 - y0 + 1u);
+                if ((!llapi_guest_buf_ok(currentCall.para0, need, MEMORY_SIZE)) ||
+                    (!vmMgr_checkAddressValid(currentCall.para0 + need - 1u, PERM_R))) {
+                    LLAPI_INFO("DISPLAY_FLUSH rejected buf:%08x/%u\n", currentCall.para0, need);
+                    break;
+                }
 /*
                 if((y0 >= 127) || (y1 >= 127)
                 || (x0 >= 256) || (x1 >= 256)
@@ -516,7 +540,7 @@ void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
                 }
                 */
 
-                long bufSize = (y1 - y0 + 1) * (x1 - x0 + 1);
+                long bufSize = (long)need;
                 if ((bufSize <= 0) || (bufSize > 33 * 1024)) {
                     break;
                 }
@@ -716,6 +740,17 @@ void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
             {
                 //#include "cdmp.h"
 
+                /* OP-014: both out-parameters are guest words written by the loader;
+                   reject NULL/loader-RAM/read-only/misaligned targets so this SWI
+                   cannot be used as an arbitrary write. */
+                if ((!llapi_guest_words_ok(currentCall.para0, 1u, MEMORY_SIZE)) ||
+                    (!llapi_guest_words_ok(currentCall.para1, 1u, MEMORY_SIZE)) ||
+                    (!vmMgr_checkAddressValid(currentCall.para0, PERM_W)) ||
+                    (!vmMgr_checkAddressValid(currentCall.para1, PERM_W))) {
+                    LLAPI_INFO("MEM_PHY_INFO rejected:%08x/%08x\n", currentCall.para0, currentCall.para1);
+                    *currentCall.pRet = 0;
+                    break;
+                }
                 zram_info((uint32_t *)currentCall.para0, (uint32_t *)currentCall.para1);
                 #if VMRAM_USE_FTL
                     *currentCall.pRet = ZRAM_COMPRESSED_SIZE;

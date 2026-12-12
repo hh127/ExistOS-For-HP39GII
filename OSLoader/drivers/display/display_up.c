@@ -83,8 +83,7 @@ static inline bool disp_wait_done_owned(uint32_t *pars) {
     return false;
 }
 
-#define DISP_PANEL_MAX_X 255u
-#define DISP_PANEL_MAX_Y 128u
+/* OP-014: DISP_PANEL_MAX_X/Y moved to HAL/display_up.h (single source). */
 #define DISP_MAX_PUT_STR_CHARS 32u
 
 /* OP-015: validate a rectangle against the logical panel (x 0..255, y 0..128). */

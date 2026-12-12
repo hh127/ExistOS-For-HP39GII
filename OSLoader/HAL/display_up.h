@@ -12,6 +12,11 @@
 #include <stdio.h>
 #include <string.h>
 
+/* OP-014: logical panel bounds; single source shared by the display driver and
+ * the guest-facing flush gate in llapi.c. */
+#define DISP_PANEL_MAX_X   (255u)
+#define DISP_PANEL_MAX_Y   (128u)
+
 #define INDICATE_LEFT      (1 << 0)
 #define INDICATE_RIGHT     (1 << 1)
 #define INDICATE_A__Z      (1 << 2)
