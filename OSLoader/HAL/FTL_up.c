@@ -165,6 +165,10 @@ int dhara_nand_copy(const struct dhara_nand *n,
 //===================================================================================
 
 static QueueHandle_t FTL_Operates_Queue;
+
+/* OP-011: bound the wait for a queued FTL operation so a stalled FTL worker
+   cannot block the LLAPI/MSC/System callers forever. */
+#define FTL_QUEUE_TIMEOUT_MS 5000
 // static EventGroupHandle_t FTLLockEventGroup;
 
 // static int32_t FTLStatusBuf[32];
@@ -185,7 +189,28 @@ bool FTL_inited() {
 char *testdat;
 
 void FTL_ClearAllSector() {
-    dhara_map_clear(&FTLmap);
+    FTL_Operates newOpa;
+    int retVal;
+    if (!FTL_inited()) {
+        return;
+    }
+
+    newOpa.opa = FTL_CLEAR_ALL;
+    newOpa.task = xTaskGetCurrentTaskHandle();
+    xTaskNotifyStateClear(NULL);
+    if (xQueueSend(FTL_Operates_Queue, &newOpa, pdMS_TO_TICKS(FTL_QUEUE_TIMEOUT_MS)) != pdTRUE) {
+        FTL_WARN("FTL CLEAR QUEUE FULL\n");
+        return;
+    }
+
+    if (xTaskNotifyWait(0, 0xFFFFFFFF, (uint32_t *)&retVal, pdMS_TO_TICKS(FTL_QUEUE_TIMEOUT_MS)) != pdTRUE) {
+        FTL_WARN("FTL CLEAR TIMEOUT\n");
+        return;
+    }
+
+    if (retVal) {
+        FTL_WARN("FTL CLEAR FAIL:%d\n", retVal);
+    }
 }
 
 int FTL_MapInit() {
@@ -301,6 +326,13 @@ void FTL_task() {
                 xTaskNotify(curOpa.task, ret, eSetValueWithOverwrite);
                 break;
 
+            case FTL_CLEAR_ALL:
+                dhara_map_clear(&FTLmap);
+                ret = 0;
+                //*curOpa.StatusBuf = ret;
+                xTaskNotify(curOpa.task, ret, eSetValueWithOverwrite);
+                break;
+
             default:
                 break;
             }
@@ -405,34 +437,29 @@ int FTL_TrimSector(uint32_t sector) {
 }
 
 int FTL_Sync() {
-    //FTL_Operates newOpa;
-    dhara_error_t err;
-    int ret;
-
+    FTL_Operates newOpa;
     int retVal;
     if (!FTL_inited()) {
         return -1;
     }
 
-    ret = dhara_map_sync(&FTLmap, &err);
-    if (ret) {
-        FTL_WARN("FTL SYNC FAIL:%d,%s\n", ret, dhara_strerror(err));
+    newOpa.opa = FTL_SYNC;
+    newOpa.task = xTaskGetCurrentTaskHandle();
+    xTaskNotifyStateClear(NULL);
+    if (xQueueSend(FTL_Operates_Queue, &newOpa, pdMS_TO_TICKS(FTL_QUEUE_TIMEOUT_MS)) != pdTRUE) {
+        FTL_WARN("FTL SYNC QUEUE FULL\n");
+        return -1;
+    }
+
+    if (xTaskNotifyWait(0, 0xFFFFFFFF, (uint32_t *)&retVal, pdMS_TO_TICKS(FTL_QUEUE_TIMEOUT_MS)) != pdTRUE) {
+        FTL_WARN("FTL SYNC TIMEOUT\n");
+        return -1;
+    }
+
+    if (retVal) {
+        FTL_WARN("FTL SYNC FAIL:%d\n", retVal);
     }
     INFO("Sync.\n");
-    return ret;
-
-    /*
-        newOpa.opa = FTL_SYNC;
-        newOpa.task = xTaskGetCurrentTaskHandle();
-        //newOpa.BLock = FTL_getLock();
-        //newOpa.StatusBuf = FTL_GetStatusBuf();
-        xTaskNotifyStateClear(NULL);
-        xQueueSend(FTL_Operates_Queue, &newOpa, portMAX_DELAY);
-
-
-        xTaskNotifyWait(0, 0xFFFFFFFF, (uint32_t *)&retVal, portMAX_DELAY);
-    */
-
     return retVal;
 }
 
