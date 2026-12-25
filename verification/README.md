@@ -91,7 +91,8 @@ against `golden/<set>/shot-<t>.png` (changed-pixel ratio must stay under
 desktop region. `--update-golden` rewrites a golden set (only for intentional UI changes;
 commit the new PNGs together with `golden/manifest.json`).
 
-Golden sets shipped: `desktop2` (boot to desktop, 3 frames). The historical gates used a
+Golden sets shipped: `desktop2` (boot to desktop, 3 frames) and `e03-khicas-260`
+(4 frames: desktop 200/230/260 + KhiCAS banner 300). The historical gates used a
 ratio of 0.0000 for unchanged builds and 0.001462 (170/116,289 px) as the OP-009d visual
 baseline.
 
@@ -105,9 +106,17 @@ Opt-in evidence helpers (default behaviour unchanged when unused):
   for loader chords such as ON+F5 (Device Maintenance Menu), which require ON held while
   F5 goes down; a plain `<key>@<sec>` press cannot express that.
 
-A 4-frame extension set (`e03-khicas-260`: desktop 200/230/260 + KhiCAS banner 300) is
-generated outside the repository and is not shipped; generation and verification commands
-are recorded in `audit/04-emu-harness-E01E02E03E06.md`.
+The 4-frame `e03-khicas-260` set is shipped under `verification/golden/e03-khicas-260/`
+(manifest hashes updated). Reproduce the verification run with:
+
+```
+python verification/emu03_visual.py --tag e03-inrepo --seconds 315 \
+  --schedule "f2@142,200,230,260,enter@265,300" \
+  --golden-set e03-khicas-260 --diff-crop "22,190,553,409" --key-hold-ms 600
+```
+
+Generation history and earlier verification runs are recorded in
+`audit/04-emu-harness-E01E02E03E06.md`.
 
 ## Refreshing the pins
 
