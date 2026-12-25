@@ -1,7 +1,7 @@
-# PR：`build-125-opt` — 审计驱动的固件加固与性能优化（44 OP · 最终离线交付版 v6）
+# PR：`build-125-opt` — 审计驱动的固件加固与性能优化（44 OP · 最终离线交付版 v6.1）
 
-> 状态：**评审就绪（可合并）** ｜ 生成时间：2026-12-26（Asia/Shanghai；v6，最终离线交付）
-> 基线：`af62335`（`upstream/build-125` = `tag build-125`，**零改动**） ｜ 代码头：**`102a9e0`**（分支 `build-125-opt`，**154 commits**；其后仅最终交付 docs 提交）
+> 状态：**评审就绪（可合并）** ｜ 生成时间：2026-12-26（Asia/Shanghai；**v6.1** = v6 + 离线尾巴：E-03 golden 入库 / OP-020 OOM 注入 / 验证链补丁）
+> 基线：`af62335`（`upstream/build-125` = `tag build-125`，**零改动**） ｜ 头：**`f19b427`**（分支 `build-125-opt`，**159 commits**；代码头 `102a9e0`，其后 5 个提交为文档 / E-03 golden / 验证链补丁，无固件改动）
 > 上一版：v5（2026-12-01，61 commits，`cff64fb`）；v6 补齐评审修复批次、OP-025–044 及离线批 2–5，并新增 2026-12-26 最终复验
 > 仓库：`ExistOS-For-HP39GII` ｜ 平台：HP 39gII（STMP3770 / ARM926EJ-S + FreeRTOS + 自研 VM/UI）
 
@@ -16,11 +16,11 @@
 
 ## 2. 规模与指纹
 
-- `af62335..102a9e0`：**154 commits**、**166 files、+21,586 / −6,175**。
-  分组：`OSLoader/` 35 files +1,948/−473；`System/` 30 files +1,378/−5,650；`include/` 2 +148；`Script/` 5 +290/−8；`tools/` 6 +171/−41；`.github/` 1 +34/−2；根文件 6 +162/−1；`audit/` 72 +16,125；`verification/` 9 +1,330。
+- `af62335..f19b427`：**159 commits**、**172 files、+21,745 / −6,175**。
+  分组：`OSLoader/` 35 files +1,948/−473；`System/` 30 files +1,378/−5,650；`include/` 2 +148；`Script/` 5 +290/−8；`tools/` 6 +171/−41；`.github/` 1 +34/−2；根文件 6 +162/−1；`audit/` 74 +16,261；`verification/` 13 +1,353。
 - 固件字节表（固定 `SOURCE_DATE_EPOCH=1700000000` 干净构建）：
 
-| 产物 | 基线 `af62335` | 最终 `102a9e0` | 变化 | SHA-256（final） |
+| 产物 | 基线 `af62335` | 最终 `f19b427` | 变化 | SHA-256（final） |
 | :--- | ---: | ---: | ---: | :--- |
 | `ExistOS.sys` | 5,274,932 B | **4,658,640 B** | **−616,292 B（−11.68%）** | `085adc397ccd6c6da3489eee512242ea7f1de935a4e1b64431f80b876bd5e4f4` |
 | `rom.bin` | 93,012 B | **98,972 B** | +5,960 B | `79f3c2cd5fff63d604311dab2878b93d01d492af733cac4a3f3fa7facbf2bdc4` |
@@ -28,6 +28,7 @@
 
 - `sys.elf` text 4,654,099 / data 4,532 / bss 28,896 / dec 4,687,527；`rom.elf` text 96,856 / data 2,116 / bss 389,244 / dec 488,216；`System Symbol Hash:9ac35d6f`。
 - 最新复验（2026-12-26）：**0 error / 9 warning**（=基线）、EMU-02 `lead-final-emu02` **PASS**、EMU-03 `lead-final-emu03` **PASS**（golden 3 帧 0.0000）、编码门禁 OK（353 files）、`git diff --check` OK。详见 `audit/10-final-delivery.md`。
+- 离线尾巴（见 `audit/11-offline-tail.md`）：E-03 golden 集已入库并复验 `e03-shipped-r01` PASS（315 s、4/4 ratio 0.0000）；OP-020 OOM 注入 fixed 臂 PASS、负向对照命中 `Access Invalid Address:01fffffc`；跨 gate 加入 `Access Invalid Address` 失败判据（`baa8eb7`）后 `lead-tail-emu02` / `lead-tail-emu03` 复跑 PASS（新 marker=0）。
 
 ## 3. OP 总表
 
@@ -99,7 +100,8 @@
 | 编码门禁 | **PASS**：`encoding gate: OK (353 firmware files, UTF-8 + CRLF, paired UTF-8 input / GBK output)` |
 | `git diff --check` | **PASS**（exit 0） |
 
-- 复验命令、markers 与完整证据索引：`audit/10-final-delivery.md`；原始日志在仓外 `out/final-delivery/`，运行结果在 `out/emu02/runs/lead-final-emu02/`、`out/emu03/runs/lead-final-emu03/`。
+- 复验命令、markers 与完整证据索引：`audit/10-final-delivery.md`、`audit/11-offline-tail.md`；原始日志在仓外 `out/final-delivery/`，运行结果在 `out/emu02/runs/lead-final-emu02/`、`out/emu03/runs/lead-final-emu03/`、`out/emu03/runs/lead-tail-emu03/` 等。
+- 加强判据后复跑（`baa8eb7`, dirty=false）：`lead-tail-emu02` PASS（90 s、221 行、`no_access_invalid=true`）、`lead-tail-emu03` PASS（285 s、599 行、golden 0.0000）。
 - 历史 canonical（批 4）：`out/emu02/runs/lead-batch4-emu02/`、`out/emu03/runs/lead-batch4-emu03/`；各 OP 的 A/B、TEMP 注入、C4-b/负向测试见对应 design 文档与 `audit/TASKS.md`。
 - 可复现性：`sys` 与 `rom.bin` 逐字节可复现（与批 4 哈希一致）；`OSLoader.sb` 因 `crypto_iv` 未定义行为尚不承诺可复现（待真机 A/B）。
 
@@ -111,21 +113,21 @@
 | EMU 可补做 | 0 | 原清单 E-01–E-06 已于 2026-12-12 完成（E-07/E-08 于 R4 完成） |
 | 仅需用户决策 | 0 | OP-029 选 B、OP-035 参数、OP-036 `VGL_BAND_ROWS=4` 已定 |
 
-其它未闭环：CI 首次真实运行（`build.yml` 已加 PR 触发/工具链断言/复现门禁，需推送后触发）；OP-020 的 OOM 注入用例；E-03 golden 集仍在仓外未入库；OP-009d 恢复后残留 0.0015（170 px）为已接受基线。
+其它未闭环：CI 首次真实运行（`build.yml` 已加 PR 触发/工具链断言/复现门禁，需推送后触发）；OP-009d 恢复后残留 0.0015（170 px）为已接受基线；SB 可复现 `crypto_iv` 仍待真机 A/B。原先列出的 OP-020 OOM 注入与 E-03 golden 入库已于 2026-12-26 补做（`audit/11-offline-tail.md` §1–§3）。
 
 ## 7. 合并建议
 
-- **不要 squash**，保留逐点 revert 粒度；完整 155 个 patch 按时间序在 `out/pr/patches/`，可直接 `git am`。
+- **不要 squash**，保留逐点 revert 粒度；完整 160 个 patch 按时间序在 `out/pr/patches/`，可直接 `git am`。
 - 也可使用 `out/pr/build-125-opt.bundle`（`af62335..build-125-opt`，需本地已有 `af62335`）。
 - `upstream/build-125` 保持 `af62335` 零改动；本分支尚未推送，合并/提 PR 由维护者决定。
 - PR 推送后请先看 `.github/workflows/build.yml` 的首次真实运行（工具链断言 + 可复现性门禁）；它是当前唯一未跑的 CI 门禁。
 
 ## 8. 材料清单（`out/pr/`）
 
-- `PR.md`：本文件副本（v6）
-- `patches/`：**155 个 `.patch`**（`git format-patch af62335..HEAD`，到包含本文档的最终 docs 提交）
+- `PR.md`：本文件副本（v6.1）
+- `patches/`：**160 个 `.patch`**（`git format-patch af62335..HEAD`，到包含本文档的最终 docs 提交）
 - `build-125-opt.bundle`：`af62335..build-125-opt` 的离线 bundle
-- `evidence/`：本次 `lead-final-emu02/03` 的 `result.json`、各 `lead-*` 验证结果、`INDEX.md` 证据索引；以及逐 OP 归属的 2026-12-26 复验记录
+- `evidence/`：本次 `lead-final-emu02/03`、`lead-tail-emu02/03`、`e03-shipped-r01`、`op020-oom-fixed` / `op020-oom-prefix-neg` 结果、`INDEX.md` 证据索引与 TEMP 注入 diff；各 `lead-*` 验证结果
 - `SHA256SUMS`：包内文件校验清单（`sha256sum -c SHA256SUMS`）
 
 ## 9. 复现命令
