@@ -64,8 +64,12 @@ timeout -> assert serial markers -> write `result.json`.
 
 Assertions (all must hold): `Booting...` >= 1, `System Booting...` >= 1,
 `SYSTEM STATUS` >= 1, `Virtual Memory Enable.` >= 1, and zero occurrences of
-`System Panic`, `MTD Waiting Timeout`, `psense compare ERROR`,
+`System Panic`, `Access Invalid Address`, `MTD Waiting Timeout`, `psense compare ERROR`,
 `No System Installed`, `Boot Interrupted`.
+
+`Access Invalid Address` was added 2026-12-26: an injected OOM wild-free prints
+`Access Invalid Address:...` on the serial line and `System Panic![MEMORY UNMAP]` only on
+the screen, so a gate relying on the literal `System Panic` marker would miss it.
 
 Exit codes: `0` PASS, `1` assertion FAIL, `2` setup/build/inject/environment error.
 

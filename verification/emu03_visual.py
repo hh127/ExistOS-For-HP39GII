@@ -506,6 +506,7 @@ def main():
         "SYSTEM STATUS": text.count("SYSTEM STATUS"),
         "Virtual Memory Enable.": text.count("Virtual Memory Enable."),
         "System Panic": text.count("System Panic"),
+        "Access Invalid Address": text.count("Access Invalid Address"),
         "MTD Waiting Timeout": text.count("MTD Waiting Timeout"),
         "psense compare ERROR": text.count("psense compare ERROR"),
         "No System Installed": text.count("No System Installed"),
@@ -569,6 +570,7 @@ def main():
           and expect_ok
           and markers["Booting..."] >= 1
           and markers["System Panic"] == 0
+          and markers["Access Invalid Address"] == 0
           and markers["No System Installed"] == 0
           and golden_ok)
     result["verdict"] = "PASS" if ok else "FAIL"
