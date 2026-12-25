@@ -30,11 +30,21 @@
 
 - 在同一 TEMP 注入上再临时加回修复前的 `vPortFree(screen_1bpp)`（`if (!vGL_vscreen())` 分支；对应 OP-020 改前 :571），重建 `sys` 4,658,704 B / sha256 `eab7e728…`。
 - 同一 schedule、同一注入：串口第 427–428 行 `OP020 TEMP OOM: forced vGL_vscreen failure` → **`Access Invalid Address:01fffffc`**、`Area is not mapped.`、`DAB`；shot-210/240（PNG sha `abc8a196…`）显示 **`System Panic![MEMORY UNMAP]`**。
-- **重要发现（验证链缺口）**：该负向臂 `result.json` 的 `verdict` 仍是 **PASS**——EMU-02/EMU-03 的负向 marker 只列 `System Panic` 等 5 项，串口里没有字面 `System Panic`（panic 文案是屏幕上的 `System Panic![MEMORY UNMAP]`，串口是 `Access Invalid Address`），所以自动判据漏报。**本轮未改验证链**；建议下一步把 `Access Invalid Address` 加入两个 gate 的默认失败判据（并更新 README 的断言列表），再复跑 `lead-final` 公平基线与该负向臂。
+- **重要发现（验证链缺口，已补）**：该负向臂 `result.json` 的 `verdict` 仍是 **PASS**——运行时 EMU-02/EMU-03 的负向 marker 只列 `System Panic` 等 5 项，串口里没有字面 `System Panic`（panic 文案是屏幕上的 `System Panic![MEMORY UNMAP]`，串口是 `Access Invalid Address`），所以自动判据漏报。随后已把 `Access Invalid Address` 加入两个 gate 的默认失败判据并更新 README（§3、commit `baa8eb7`）。
 - 本对照证明：注入的 OOM 确实会命中缺陷路径，修复后臂的“无 fault”不是注入未生效。
 - 结果：`out/emu03/runs/op020-oom-prefix-neg/result.json`（verdict PASS 为假阴性，需按串口/截图人工判读）；TEMP 注入已从 main 工作树清除，临时工作树与分支已移除；主树无 TEMP 命中。
 
-## 3. 目前仍未做
+## 3. 验证链补丁：Access Invalid Address 失败判据（`baa8eb7`）
+
+- 改动：`verification/emugii_gate.py` 的 `MARKERS` 新增 `Access Invalid Address`，`checks` 新增 `no_access_invalid`；`verification/emu03_visual.py` 的 `markers` 新增同名字段，verdict 增加 `markers["Access Invalid Address"] == 0` 条件；`verification/README.md` 的断言列表与说明同步更新。
+- 提交：`baa8eb7`（仅 3 个 verification 文件，+9/−1；无固件源码改动）。
+- 加强判据后的干净复跑（`git_dirty=false`，`git_head=baa8eb7`）：
+  - EMU-02 `lead-tail-emu02` **PASS**：90 s、221 行；`checks.no_access_invalid=true`、markers 含 `Access Invalid Address`=0，其余负向标记 0。
+  - EMU-03 `lead-tail-emu03` **PASS**：285 s、599 行、3 shots；golden `desktop2` t=200/230/260 全 0.0000；markers 含 `Access Invalid Address`=0，其余负向标记全 0。
+- 回放核验：`op020-oom-prefix-neg/serial.log` 的 `Access Invalid Address` 计数 = 1（该旧 run 的 `result.json` 仍是当时判据下的 PASS；按新判据应为 FAIL）；`lead-final-emu02/03`、`e03-shipped-r01`、`op020-oom-fixed` 的 serial.log 均为 0，不会被新判据误杀。
+- 证据：`out/emu02/runs/lead-tail-emu02/result.json`、`out/emu03/runs/lead-tail-emu03/result.json`、`out/final-delivery/tail-emu02.log`、`tail-emu03.log`。
+
+## 4. 目前仍未做
 
 - `audit/10-final-delivery.md` §4 的其余离线候选：OP-009d 0.0015 残差打磨、SB 可复现 `crypto_iv`（需真机 A/B）、CI 首跑（需推送）。
 - 真机 64 项 D-01–D-64 不变。
