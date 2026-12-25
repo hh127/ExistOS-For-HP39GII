@@ -59,6 +59,7 @@ python verification/emu03_visual.py --tag lead-final-emu03 --seconds 285 \
 - **必须真机：64 项（D-01–D-64）保持不变**（见 `audit/09-device-pending.md`）；本次不关闭任何真机项，EMU 不可替代真实时序/电气/功耗验证。
 - EMU 可补做 0、仅需用户决策 0（沿用 2026-12-12 决策：OP-029 选 B、OP-035 接受 ≤4096 B/≤500 ms、OP-036 保持 `VGL_BAND_ROWS=4`）。
 - 仍未闭环的非真机残留：SB 可复现性（`tools/sbtools/sb.c` 的 `crypto_iv` 未初始化，需真机 A/B 才能定案）、CI 首次真实运行（待推送）、OP-020 的 OOM 注入用例、E-03 golden 集留在仓外未入库。
+> 2026-12-26 后续：OP-020 OOM 注入与 E-03 golden 入库已补做，见 `audit/11-offline-tail.md`。
 - `upstream/build-125` 仍为 `af62335`，零改动；本分支**未推送**、未提 PR。
 
 ## 5. 本次刷新产物

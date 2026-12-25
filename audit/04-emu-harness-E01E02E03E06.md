@@ -12,7 +12,7 @@
 | :--- | :--- | :--- |
 | E-01 | **PASS（可勾掉）** | 单次 ENTER 17/17 成功（hold 180/300/600/900 ms 均 100%），双注入 2/2 |
 | E-02 | **PASS（可勾掉）** | 单 run 320 s 覆盖桌面/KhiCAS/文件管理器/Device Maintenance 四种界面（`e02-multiwindow-d` PASS） |
-| E-03 | **PASS（可勾掉；golden 入库另议）** | 新集 `e03-khicas-260` 4 帧，二次校验 2 run 各 4/4 match、ratio 全 0/116289 |
+| E-03 | **PASS（已完成；golden 已入库）** | 新集 `e03-khicas-260` 4 帧，二次校验 2 run 各 4/4 match、ratio 全 0/116289；2026-12-26 仓内复验 `e03-shipped-r01` PASS |
 | E-06 | **PASS（可勾掉）** | `--seconds 468` 单 run 8/8 suspend+resume，串口 STACK 8/8、`Ovf=0`、panic 0 |
 
 ## 1. 验证链改动（opt-in，默认行为不变）
@@ -100,7 +100,7 @@ python verification/emu03_visual.py --tag e03-golden-gen --seconds 315 --schedul
   --diff-crop "22,190,553,409" --key-hold-ms 600 --qmp-port 43474
 ```
 
-- 落盘路径（**仓外，不入库**）：`D:\github\HP39GLL\out\emu03\golden\e03-khicas-260\`
+- 落盘路径：`verification/golden/e03-khicas-260/`（**2026-12-26 入库**；原生成副本在 `out/emu03/golden/e03-khicas-260/`）
 
 | t | 内容 | bytes | sha256 |
 | ---: | :--- | ---: | :--- |
@@ -113,7 +113,13 @@ python verification/emu03_visual.py --tag e03-golden-gen --seconds 315 --schedul
 - 复核（无 `--update-golden`）：`e03-verify-r01` / `e03-verify-r02` 各 4/4 `match`，**ratio 全 0（changed 0/116289）**，PASS（serial_lines 各 677）。
 - V3b 语义不变：缺帧仍是 `missing` 且不隐式落盘，只有显式 `--update-golden` 才写。
 
-结论：E-03 可勾掉；golden 集是否入库需 lead 单独评审（本交付只给生成/校验命令与 sha，PNG 在仓外）。
+结论：E-03 已完成；golden 集已于 2026-12-26 入库（`verification/golden/e03-khicas-260/`，manifest 登记 4 帧 hash）；仓内复验 `e03-shipped-r01` 4/4 match、ratio 0/116289、PASS（git_dirty=false）。
+
+### 4.1 2026-12-26 入库与仓内复验
+
+- 入库文件：`verification/golden/e03-khicas-260/shot-{200,230,260,300}.png`（PNG sha256 与 §4 表一致）；`verification/golden/manifest.json` 增加 `e03-khicas-260` 四个条目（共 7 帧）；`verification/README.md` 删除“仓外、不入库”描述并给出复现命令。
+- 复验命令：`python verification/emu03_visual.py --tag e03-shipped-r01 --seconds 315 --schedule "f2@142,200,230,260,enter@265,300" --golden-set e03-khicas-260 --diff-crop "22,190,553,409" --key-hold-ms 600`
+- 复验结果：**PASS**（`git_head=2ba2f8c`、`git_dirty=false`、serial_lines=685、shots=4、distinct_frames=3、actions `f2@142`/`enter@265`）；golden 4/4 `match`、`ratio=0.0000`（changed 0/116289）；markers `Booting...`=2、`System Booting...`=1、`SYSTEM STATUS`=9、`Virtual Memory Enable.`=1，五项负向标记全 0。证据：`out/emu03/runs/e03-shipped-r01/result.json`（原 `e03-verify-r01/r02` 两次独立 4/4 记录仍有效）。
 
 ## 5. E-06 C4-b 8 循环
 
@@ -131,7 +137,7 @@ python verification/emu03_visual.py --tag e03-golden-gen --seconds 315 --schedul
 | :--- | :--- | :--- |
 | E-01 | ✅ 可勾掉 | 17/17 截图成功、180-900 ms 无差异；推荐 `--key-hold-ms 600` + 关键步双注入；串口标记不作硬门禁 |
 | E-02 | ✅ 可勾掉 | `e02-multiwindow-d` PASS（320 s，四界面 8 distinct 帧）；`combo:` + `--combo-gap-ms` 解决 ON+F5 |
-| E-03 | ✅ 可勾掉（golden 入库另议） | 新集 `e03-khicas-260`（4 帧，含 KhiCAS 横幅 38bb176c…），二次校验 ratio 0；文件在仓外 |
+| E-03 | ✅ 已完成（golden 已入库） | 新集 `e03-khicas-260`（4 帧，含 KhiCAS 横幅 38bb176c…），`verification/golden/e03-khicas-260/`；2026-12-26 仓内 `e03-shipped-r01` 复验 PASS（ratio 0） |
 | E-06 | ✅ 可勾掉 | 468 s 单 run 8/8，STACK 8/8、Ovf=0；需放宽 `--seconds` 上限 |
 | E-04 / E-05 | 未涉及 | 需 TEMP 注入，属其它 worker scope |
 

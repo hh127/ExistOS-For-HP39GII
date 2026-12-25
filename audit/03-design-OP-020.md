@@ -168,7 +168,7 @@ python Script/check_encoding.py
 2. **`screen_1bpp` 固定 VRAM 指针与死回退保留**：仍未改 `(char *)0x02000000`（`kcasporing_gl.c:35`）与 :559-562 的 `pvPortMalloc` 回退（恒不执行）。这符合「不改 0x02000000 语义」的最小改动约束，但意味着该缓冲永远无法真正由堆分配；OOM 分支现在只回收真堆的 `virtual_screen`。
 3. **`memory_load` 的 fSize==0 路径仍泄漏 FIL**：`f_open` 成功后若 `f_size(f)==0`，函数直接 `return NULL`，未 `vPortFree(f)`（改前改后同）。它是缺陷①的邻接问题，为保持最小改动未并入；空文件场景才触发。
 4. **`Bfile_*` 其他 C10 缺陷未修**：`!handle` 只打印不返回（改前 :824-827）、`Bfile_OpenFile_OS` mode 语义/错误统一 -1 等，仍在 `audit/modules/system-fs-apps.md:177` 的 C10 清单中。
-5. **动态覆盖有限**：EMU 门禁未走 `memory_load`（串口无 `memLoad:`），也无 OOM 注入，故缺陷①④的修复只有静态/构建证据；真机或后续注入测试应验证：F 菜单配置修改后重启仍保留（①）、堆接近耗尽时进出 KhiCAS 不再 fault（④）。
+5. **动态覆盖有限**：EMU 门禁未走 `memory_load`（串口无 `memLoad:`），也无 OOM 注入，故缺陷①④的修复只有静态/构建证据；真机或后续注入测试应验证：F 菜单配置修改后重启仍保留（①）、堆接近耗尽时进出 KhiCAS 不再 fault（④）。 2026-12-26：④ OOM 注入已补做（`audit/11-offline-tail.md` §2：修复臂 PASS、负向对照命中 `Access Invalid Address`/`System Panic![MEMORY UNMAP]`）；① 的 F 菜单持久化仍待真机。
 6. **真机未验**：本项仅在 EMU（qemu 10.1.5 + NAND fixture）验证，未在真机 HP 39gII 上跑。风险低（改动只涉及错误路径与一次 `f_close`），按流程记入 `audit/09-device-pending.md` 待 lead 汇总。
 7. **无新增约束违反**：无 C++ 异常/RTTI；无任务栈对象放大（`f_close` 调用不新增栈上大对象、`fr` 初始化 1 字、删除 2 行 free）；未改 `Libs/`；源码 UTF-8+CRLF（`Script/check_encoding.py` OK）。
 8. **回滚命令**：`git revert --no-edit b66735c`（固件修复）与 `git revert --no-edit <doc-commit>`（本文档）；或整体 `git checkout build-125-opt && git branch -D opt/op-020-khicas-stub`。`Libs/` 未被修改，回滚后无需重编预编译库，按 §4.5 重新构建即可。

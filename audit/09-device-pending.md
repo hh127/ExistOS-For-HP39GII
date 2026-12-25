@@ -90,7 +90,7 @@
 |---|---|---|---|
 | E-01 | ✅ 已完成（2026-12-12，08 §48）：EMU-03 V2（按键注入稳定性，ENTER 600 ms 仍非 100%） | 加长按住/多次注入 | `06-emu03-graphics-keys.md` |
 | E-02 | ✅ 已完成（2026-12-12，08 §48）：EMU-03 V4（长时序/多窗口截图用例） | 扩展 `emu03.py` 调度 | 同上 |
-| E-03 | ✅ 已完成（2026-12-12，08 §48）：EMU-03 V5（golden 集扩容到 260 s / KhiCAS 帧） | `--update-golden` 需单独评审后使用 | 同上；OP-036 已产出 KhiCAS 横幅候选帧 `out/op036/shots/emu03-khicas-banner.png`（sha `38bb176c…`，1bpp 渲染与改前逐字节一致） |
+| E-03 | ✅ 已完成（2026-12-12，08 §48）：EMU-03 V5（golden 集扩容到 260 s / KhiCAS 帧） | `--update-golden` 需单独评审后使用 | 同上；golden 已于 2026-12-26 入库 `verification/golden/e03-khicas-260/`，仓内复验 `e03-shipped-r01` 4/4 ratio 0；OP-036 已产出 KhiCAS 横幅候选帧 `out/op036/shots/emu03-khicas-banner.png`（sha `38bb176c…`，1bpp 渲染与改前逐字节一致） |
 | E-04 | ✅ 已完成（2026-12-12，08 §48）：C5 异步回退 + 缓冲中毒注入 | TEMP 注入 + EMU-03 | `03-design-OP-009-C4C6.md` §14 |
 | E-05 | ✅ 已完成（2026-12-12，08 §48）：C6 跳过 barrier 注入 | 同上 | 同上 |
 | E-06 | ✅ 已完成（2026-12-12，08 §48）：C4-b 8 循环（受 300 s 上限/丢键限制） | 分片运行或提高 `--seconds` | `TASKS.md:246` |
