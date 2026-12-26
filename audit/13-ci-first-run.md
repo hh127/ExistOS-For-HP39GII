@@ -6,7 +6,7 @@
 
 - 分支已推送到 fork：`origin` = `hh127/ExistOS-For-HP39GII` → `origin/build-125-opt`。
 - `.github/workflows/build.yml` 只在 `push main` 与 `pull_request -> main` 触发，因此创建 fork 内**草稿 PR #1**（`build-125-opt` → `main`，base `af62335`）以 `pull_request` 事件触发 CI：https://github.com/hh127/ExistOS-For-HP39GII/pull/1 。该 PR 只用于 CI 验证，**不合并**；后续每次推送 `build-125-opt` 都在同一 PR 上重跑（`synchronize`）。
-- **未**向 `ExistOS-Team/ExistOS-For-HP39GII` 提正式 PR：`upstream/main` 已到 `c4a463c`（领先基线 `af62335` 47 commits，与本分支 163 commits 分叉），对外 PR / 合并方式仍由维护者决定。`upstream/build-125` 与 `origin/main` 均未改动。
+- **未**向 `ExistOS-Team/ExistOS-For-HP39GII` 提正式 PR：`upstream/main` 已到 `c4a463c`（领先基线 `af62335` 47 commits，与本分支 166 commits 分叉（截至 `bc116a9e`）），对外 PR / 合并方式仍由维护者决定。`upstream/build-125` 与 `origin/main` 均未改动。
 
 ## 2. Run 序列
 
@@ -16,6 +16,7 @@
 | 2 | `51891163061` | `b1b8e740` | **FAIL**（约 1 min 47 s） | `Build micropython`：ubuntu-26.04 的 GCC 15 报 54 个 `-Werror=unterminated-string-initialization` |
 | 3 | `51891493654` | `10e1f001` | **PASS**（4 min 23 s，job `160433740663`） | 全部 23 步成功（`Create GitHub release` 按设计对非 main skip），artifact 上传成功 |
 
+- Run 4（docs-only，`bc116a9e`，id `51892122654`，2026-12-26T03:44:04Z→03:44:58Z）：**PASS**（约 54 s）。该 run 命中 sbtools/sys_signer/micropython/KhiCAS 缓存（对应构建步骤 skip），编码门禁、工具链断言、双构建复现、manifest 与 artifact 上传仍全部成功；证明记录文档提交本身不破坏 CI。
 - Run 1：https://github.com/hh127/ExistOS-For-HP39GII/actions/runs/51890957332
 - Run 2：https://github.com/hh127/ExistOS-For-HP39GII/actions/runs/51891163061
 - Run 3：https://github.com/hh127/ExistOS-For-HP39GII/actions/runs/51891493654
@@ -76,4 +77,4 @@
 | :--- | :--- |
 | `b1b8e740` | `build: accept LF-only checkouts in encoding gate (OP-041 CI fix)` — `Script/check_encoding.py` |
 | `10e1f001` | `ci: make GCC 15 unterminated-string warning non-fatal for mpy-cross` — `.github/workflows/build.yml` |
-| 本次 docs | 新增本文件；`audit/TASKS.md`、`audit/07-pr-build-125-opt.md`、`audit/10-final-delivery.md`、`audit/11-offline-tail.md` 同步 CI 已通过 |
+| `bc116a9e` | `docs: record CI first-run closure (3 runs, 2 CI fixes)` — 新增本文件；`audit/TASKS.md`、`audit/07-pr-build-125-opt.md`、`audit/10-final-delivery.md`、`audit/11-offline-tail.md` 同步 CI 已通过 |
