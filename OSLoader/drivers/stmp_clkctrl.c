@@ -148,9 +148,11 @@ void setCPUDivider(uint32_t div)
     if (!div || div > CLK_CPU_DIV_MAX) {
         return;
     }
-    if (!clkctrl_wait_cpu_idle(CLK_BUSY_TIMEOUT_US)) {
-        return;
-    }
+    /* OP-021 follow-up (awardat 38e196c real-device finding): BUSY_REF_CPU can
+       stay asserted while the CPU runs at div=1 (480 MHz). Treat the wait as a
+       best-effort delay and always write DIV_CPU; dropping the request on
+       timeout left frequency changes (e.g. 480 -> power-save) silently ignored. */
+    (void)clkctrl_wait_cpu_idle(CLK_BUSY_TIMEOUT_US);
     BF_SETV(CLKCTRL_CPU, DIV_CPU, div);
     (void)clkctrl_wait_cpu_idle(CLK_BUSY_TIMEOUT_US);
     BF_CLRV(CLKCTRL_CPU, DIV_CPU, BF_RD(CLKCTRL_CPU, DIV_CPU) ^ div);
