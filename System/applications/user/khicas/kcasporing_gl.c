@@ -32,7 +32,10 @@ char *scale_vir_screen=0;
 #define VGL_BAND_ROWS   (4)
 static char vgl_band[VGL_BAND_ROWS * VIR_LCD_PIX_W];
 
-char * screen_1bpp =(char *)0x02000000;
+/* OP-020/036 follow-up (awardat 58c31f91): allocate the 1bpp screen from the
+   guest heap instead of a fixed guest-RAM address (0x02000000) whose
+   ownership by KhiCAS was never established; vGL_Initialize() allocates it. */
+char * screen_1bpp = 0;
 
 #define X_OFFSET    (0)
 #define Y_OFFSET    (-10)
