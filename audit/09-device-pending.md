@@ -5,6 +5,8 @@
 > 更新：2026-12-26（最终离线交付复验）。来源行号对应当前 `build-125-opt` @ `102a9e0`（+ 本次最终交付 docs）。
 
 > **最终复验（2026-12-26）**：固定 SDE 干净构建 + EMU-02 `lead-final-emu02` PASS + EMU-03 `lead-final-emu03` PASS（golden 3 帧 0.0000）；**真机计数保持 64，无新增/关闭**；详见 `audit/10-final-delivery.md`。
+>
+> **awardat fork 修复合入追加（2026-12-26）**：新增 D-65–D-69（必须真机 64→69）；对应 `audit/15-awardat-fixes.md`。
 
 ## 0. 当前阻塞概览
 

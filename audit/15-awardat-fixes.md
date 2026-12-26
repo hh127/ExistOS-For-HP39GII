@@ -44,7 +44,7 @@
 ## 3. 验证（截至本次文档）
 
 - 每点 worktree build（Ninja，独立 `build/`）：均为 **0 error / 9 warning**（=基线，9 条全是 KhiCAS 第三方 `-Wregister`）；源文件保持 **UTF-8 + CRLF**（改后逐文件计数 `crlf>0, lf=0`）。
-- 每点 EMU-02（90 s）：`awardat-a1-emu02`（注：提交前运行，`git_dirty=true`，固件字节与 `1b745f4f` 相同）、`awardat-a2-emu02`、`awardat-a3-emu02`、`awardat-a4-emu02`、`awardat-a5-emu02` 均 **PASS**；结果中 `git_head` 分别为 8c205335 / d3ad91ec / a9a19b23 / 62f6a2b7 / c3c4a552，异常 marker（panic / Access Invalid / timeout / psense / noSystem / interrupted）全 0。
+- 每点 EMU-02（90 s）：`awardat-a2-emu02`、`awardat-a3-emu02`、`awardat-a4-emu02`、`awardat-a5-emu02` 均 **PASS**（`git_dirty=false`，`git_head` 分别为 d3ad91ec / a9a19b23 / 62f6a2b7 / c3c4a552）；A1 的提交前首跑 `awardat-a1-emu02` 也 PASS（`git_dirty=true`，固件字节与 `1b745f4f` 相同），提交后已补跑 `awardat-a1-emu02-clean` **PASS**（head 1b745f4f，dirty=false）。异常 marker（panic / Access Invalid / timeout / psense / noSystem / interrupted）全 0。
 - canonical build（主工作区 `build/`；`SOURCE_DATE_EPOCH=1700000000`；`cmake --build build --clean-first --parallel 8`）：两次独立 clean build 均 **0 error / 9 warning**，`sys` / `rom.bin` 哈希两次相同；`OSLoader.sb` 哈希两次不同（已知 `crypto_iv` UB，不承诺复现）。
 
 | 产物 | 改前（canonical SDE） | 改后（canonical SDE） | 变化 |
@@ -57,7 +57,11 @@
 
 改前 canonical 值取自 `audit/10-final-delivery.md`（同路径、同 SDE `1700000000`）；改后为本次两次 clean build。
 - 编码门禁：`encoding gate: OK (353 firmware files, UTF-8 + consistent line endings, paired UTF-8 input / GBK output)`；`git diff --check 8c205335..HEAD` exit 0。
-- **尚未做**：canonical EMU-02 / EMU-03 最终门禁（见下节补记）；真机/D-65–D-69。
+- **最终 canonical 门禁（2026-12-26，HEAD `5a50673b`，`git_dirty=false`）**：
+  - `python verification/emugii_gate.py --skip-build --tag awardat-final-emu02 --seconds 90` → **PASS**（210 行；Booting 2 / SystemBooting 1 / STATUS 2 / VMEnable 1；panic / Access Invalid / timeout / psense / noSystem / interrupted 全 0；注入 sys sha `1f8c9ffa…`）。
+  - `python verification/emu03_visual.py --tag awardat-final-emu03 --seconds 285 --schedule 'f2@142,200,230,260' --golden-set desktop2 --diff-crop '22,190,553,409' --key-hold-ms 600` → **PASS**（410 行；3 shots / distinct 3；golden 3 帧 ratio **0.0000**，changed 0/116,289；异常标记全 0）。
+  - artifacts：`out/emu02/runs/awardat-final-emu02/`、`out/emu03/runs/awardat-final-emu03/`。
+- **尚未做**：真机 D-65–D-69。
 
 ## 4. 未做 / 后续
 - 未动 A5（FTL OOM guards / 坏块缓存）、A6（`screen_1bpp`）、A7（KhiCAS 小修）与所有 Libs 依赖项；见 `audit/14-awardat-fork-review.md` §2/§7。
