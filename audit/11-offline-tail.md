@@ -46,5 +46,5 @@
 
 ## 4. 目前仍未做
 
-- `audit/10-final-delivery.md` §4 的其余离线候选：~~OP-009d 0.0015 残差打磨~~（2026-12-26 收尾，见 `audit/12-op009d-residual.md`）、SB 可复现 `crypto_iv`（需真机 A/B）、CI 首跑（需推送）。
+- `audit/10-final-delivery.md` §4 的其余离线候选：~~OP-009d 0.0015 残差打磨~~（2026-12-26 收尾，见 `audit/12-op009d-residual.md`）、SB 可复现 `crypto_iv`（需真机 A/B）、~~CI 首跑（需推送）~~（2026-12-26 已通过，见 `audit/13-ci-first-run.md`）。
 - 真机 64 项 D-01–D-64 不变。

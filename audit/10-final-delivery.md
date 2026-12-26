@@ -61,7 +61,8 @@ python verification/emu03_visual.py --tag lead-final-emu03 --seconds 285 \
 - 仍未闭环的非真机残留：SB 可复现性（`tools/sbtools/sb.c` 的 `crypto_iv` 未初始化，需真机 A/B 才能定案）、CI 首次真实运行（待推送）、OP-020 的 OOM 注入用例、E-03 golden 集留在仓外未入库。
 > 2026-12-26 后续：OP-020 OOM 注入与 E-03 golden 入库已补做，见 `audit/11-offline-tail.md`。
 > 2026-12-26 后续：OP-009d 残差收尾（170→0 px）见 `audit/12-op009d-residual.md`。
-- `upstream/build-125` 仍为 `af62335`，零改动；本分支**未推送**、未提 PR。
+> 2026-12-26 后续：CI 首次真实运行已通过（fork run 3 `51891493654`）见 `audit/13-ci-first-run.md`。
+- `upstream/build-125` 仍为 `af62335`，零改动；2026-12-26 已推送 `origin/build-125-opt` 与 fork 草稿 PR #1（仅 CI，不合并；见 `audit/13-ci-first-run.md`），正式上游 PR 未开。
 
 ## 5. 本次刷新产物
 

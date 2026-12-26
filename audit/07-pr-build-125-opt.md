@@ -72,7 +72,7 @@
 | OP-035 | FS 写放大与错误分层 | 已合并：同一句柄写同步合并 ≤4096 B/≤500 ms；错误码/TRIM 返回值透传 |
 | OP-036 | KhiCAS 内存收敛 | 已合并：1bpp 路径静态 4 行带 + 8bpp 虚屏惰性分配，净回收 31,488 B |
 | OP-037 | System `--gc-sections` | 已合并：sys −510,492 B（−9.88%），RAM 起点不变 |
-| OP-038 | 可复现构建与 CI 门禁 | 已合并：`SOURCE_DATE_EPOCH`、PR 触发/工具链断言/双构建 `cmp`（首次 CI 待推送） |
+| OP-038 | 可复现构建与 CI 门禁 | 已合并：`SOURCE_DATE_EPOCH`、PR 触发/工具链断言/双构建 `cmp`；CI 首跑 2026-12-26 通过（run 3，见 `audit/13-ci-first-run.md`） |
 | OP-039 | 可观测性 | 已合并：栈水位、tick 丢/补、ZRAM/swap、堆低水位、统一统计行 |
 | OP-040 | 死代码与影子框架清理 | 已合并：GuiLite.h 等共 −5,037 行（镜像字节不变） |
 | OP-041 | 编码治理 | 已合并：源码 UTF-8 + `-finput-charset/-fexec-charset` + 编码门禁 |
@@ -115,14 +115,14 @@
 | EMU 可补做 | 0 | 原清单 E-01–E-06 已于 2026-12-12 完成（E-07/E-08 于 R4 完成） |
 | 仅需用户决策 | 0 | OP-029 选 B、OP-035 参数、OP-036 `VGL_BAND_ROWS=4` 已定 |
 
-其它未闭环：CI 首次真实运行（`build.yml` 已加 PR 触发/工具链断言/复现门禁，需推送后触发）；SB 可复现 `crypto_iv` 仍待真机 A/B。OP-020 OOM 注入、E-03 golden 入库（`audit/11-offline-tail.md` §1–§3）与 OP-009d 残差收尾（`audit/12-op009d-residual.md`）已于 2026-12-26 完成。
+其它未闭环：SB 可复现 `crypto_iv` 仍待真机 A/B；CI 首次真实运行已于 2026-12-26 通过（run 3 `51891493654`；首跑两次修复 `b1b8e740`/`10e1f001`，见 `audit/13-ci-first-run.md`）。OP-020 OOM 注入、E-03 golden 入库（`audit/11-offline-tail.md` §1–§3）与 OP-009d 残差收尾（`audit/12-op009d-residual.md`）已于 2026-12-26 完成。
 
 ## 7. 合并建议
 
 - **不要 squash**，保留逐点 revert 粒度；完整 163 个 patch 按时间序在 `out/pr/patches/`，可直接 `git am`。
 - 也可使用 `out/pr/build-125-opt.bundle`（`af62335..build-125-opt`，需本地已有 `af62335`）。
-- `upstream/build-125` 保持 `af62335` 零改动；本分支尚未推送，合并/提 PR 由维护者决定。
-- PR 推送后请先看 `.github/workflows/build.yml` 的首次真实运行（工具链断言 + 可复现性门禁）；它是当前唯一未跑的 CI 门禁。
+- `upstream/build-125` 保持 `af62335` 零改动；本分支已推送到 `origin/build-125-opt`，fork 草稿 PR #1（仅触发 CI、不合并；见 `audit/13-ci-first-run.md`）；正式上游 PR/合并由维护者决定。
+- CI 首跑已通过：run 3 `51891493654`（2026-12-26，ubuntu-26.04；工具链断言 + 双构建可复现门禁 + manifest + artifact）；首跑修复见 `audit/13-ci-first-run.md`。
 
 ## 8. 材料清单（`out/pr/`）
 
