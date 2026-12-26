@@ -499,7 +499,9 @@ public:
     void enableFuncKey(bool enable) {
         if (this->content_y0 + this->content_height >= FUNCKEY_BAR_Y) {
             this->content_height = FUNCKEY_BAR_Y - WIN_DEFAULT_FONTSIZE;
-            this->height = this->content_height + 1;
+            /* OP-009d tail: keep the original window height. The old assignment
+               shrank height to 96, so refreshWindow() after resume stopped painting
+               the outer frame below y=95 (left border/bottom edge residual). */
             printf("Decrease H:%d\n", this->content_height);
         }
         funcKey_enable = enable;

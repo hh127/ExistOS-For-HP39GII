@@ -1293,6 +1293,11 @@ void UI_Task(void *) {
     mainw->setFuncKeys(MAIN_WIN_FKEY_BAR);
     mainw->enableFuncKey(true);
 
+    /* OP-009d tail: checkFS() may have left first-boot prompt pixels at x=0 or
+       in the 2-row gap before the function bar (drawPage starts at x=1/y=13).
+       Repaint the window once so the first real page starts from a clean frame. */
+    mainw->refreshWindow();
+
     drawPage(curPage);
     UI_keyScanner(NULL);
 
