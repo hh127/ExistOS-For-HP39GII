@@ -75,6 +75,11 @@ void vm_save_context() {/*
         INFO("Context has been saved!\n");
     }*/
 
+    if (context_ptr + 17 > sizeof(vm_saved_context) / sizeof(uint32_t)) {
+        INFO("vm_save_context: overflow, depth=%lu\n", (unsigned long)(context_ptr / 17));
+        return;
+    }
+
     isSaved = true;
 
     uint32_t *pRegFram = (uint32_t *)((volatile uint32_t *)vm_sys)[1];
@@ -454,13 +459,15 @@ void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
 
             case LL_SWI_GET_CONTEXT: {
                 uint32_t *to_addr = (uint32_t *)currentCall.para0;
-                /*
-                                uint32_t moved[17];
-                                moved[16] = vm_saved_context[0];
-                                memcpy(&moved[0], &vm_saved_context[1], 16 * 4);
-                                memcpy(to_addr, moved, sizeof(vm_saved_context));
-                */
-                //memcpy(to_addr, (uint32_t *)vm_saved_context, sizeof(vm_saved_context));
+
+                /* OP-014 follow-up (awardat 22af6dab): the 17-word frame written to
+                   guest memory must fit a mapped, writable, aligned guest buffer. */
+                if ((!llapi_guest_words_ok(currentCall.para0, 17u, MEMORY_SIZE)) ||
+                    (!vmMgr_checkAddressValid(currentCall.para0, PERM_W)) ||
+                    (!vmMgr_checkAddressValid(currentCall.para0 + 17u * 4u - 1u, PERM_W))) {
+                    LLAPI_INFO("GET_CONTEXT rejected:%08x\n", currentCall.para0);
+                    break;
+                }
 
                 get_saved_context(to_addr);
                 LLAPI_INFO("GET_CONTEXT:%08x\n", to_addr);
@@ -476,8 +483,12 @@ void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
                                 memcpy(&moved[1], &from_addr[0], 16 * 4);
                                 vm_load_context(moved);
                 */
-                if (!vmMgr_checkAddressValid(currentCall.para0, PERM_R)) {
-                    INFO("FAIL TO RESTORE CONTEXT: MEM CAN NOT READ!\n");
+                /* OP-014 follow-up (awardat 22af6dab): validate the whole 17-word
+                   frame, not just its first word. */
+                if ((!llapi_guest_words_ok(currentCall.para0, 17u, MEMORY_SIZE)) ||
+                    (!vmMgr_checkAddressValid(currentCall.para0, PERM_R)) ||
+                    (!vmMgr_checkAddressValid(currentCall.para0 + 17u * 4u - 1u, PERM_R))) {
+                    LLAPI_INFO("RESTORE_CONTEXT rejected:%08x\n", currentCall.para0);
                     break;
                 }
 
@@ -697,8 +708,10 @@ void __attribute__((target("thumb"))) LLAPI_Task_thumb_entry() {
                     *currentCall.pRet = -1;
                     break;
                 }
-                if ((!vmMgr_checkAddressValid(currentCall.para2, PERM_R)) ||
-                    (!vmMgr_checkAddressValid(currentCall.para2 + (currentCall.para1 + 1) * 2048 - 1, PERM_R))) {
+                /* OP-014 follow-up (awardat b86ac66): this SWI writes the guest
+                   buffer, so require write permission (was PERM_R). */
+                if ((!vmMgr_checkAddressValid(currentCall.para2, PERM_W)) ||
+                    (!vmMgr_checkAddressValid(currentCall.para2 + (currentCall.para1 + 1) * 2048 - 1, PERM_W))) {
                     break;
                 }
                 LLAPI_INFO("VM Read:%d, pages:%d, buf:%08x\n", currentCall.para0, currentCall.para1, currentCall.para2);
