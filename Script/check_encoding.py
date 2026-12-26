@@ -2,7 +2,9 @@
 """OP-041: firmware source encoding and line-ending gate.
 
 Fails when:
-  * a firmware source file uses LF-only or mixed line endings (policy: CRLF)
+  * a firmware source file mixes LF and CRLF, or contains a bare CR
+    (Git normalizes the index; a pure CRLF checkout on Windows and a
+    pure LF checkout on Linux are both valid)
   * a firmware source file is not UTF-8 (after OP-041 the whole tree is UTF-8;
     nothing may fall back to the legacy GBK source encoding)
   * a firmware source file starts with a UTF-8 BOM
@@ -54,8 +56,13 @@ def main():
         with open(full, "rb") as f:
             data = f.read()
         checked += 1
-        if data.count(b"\n") != data.count(b"\r\n"):
-            problems.append("%s: line endings are not CRLF-only" % path)
+        # Git normalizes the index, so CRLF (Windows) and LF (Linux) checkouts
+        # are both pure styles.  Reject mixed endings and bare CR only.
+        crlf = data.count(b"\r\n")
+        bare_lf = data.count(b"\n") - crlf
+        bare_cr = data.count(b"\r") - crlf
+        if bare_cr or (crlf and bare_lf):
+            problems.append("%s: mixed or bare-CR line endings" % path)
         try:
             data.decode("utf-8")
         except UnicodeDecodeError:
@@ -84,7 +91,7 @@ def main():
             print("FAIL: " + p)
         print("encoding gate: %d problem(s) in %d file(s)" % (len(problems), checked))
         return 1
-    print("encoding gate: OK (%d firmware files, UTF-8 + CRLF, paired UTF-8 input / GBK output)"
+    print("encoding gate: OK (%d firmware files, UTF-8 + consistent line endings, paired UTF-8 input / GBK output)"
           % checked)
     return 0
 
