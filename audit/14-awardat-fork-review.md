@@ -105,5 +105,5 @@
 
 ## 6. 执行状态（2026-12-26 后续）
 
-- 已按建议合入 **A1–A4** 与 **OP-021 follow-up（B1）**：`1b745f4f`、`d3ad91ec`、`a9a19b23`、`62f6a2b7`、`c3c4a552`；实现与门禁见 `audit/15-awardat-fixes.md`。
-- 未动 **A5–A7**（FTL OOM guards/坏块缓存、KhiCAS `screen_1bpp`/小修）及所有 Libs 依赖项；本报告 §2 的评估仍有效。
+- 第一批已合入 **A1–A4** + **OP-021 follow-up（B1）**：`1b745f4f`、`d3ad91ec`、`a9a19b23`、`62f6a2b7`、`c3c4a552`；第二批 **A5–A7** 也已合入（`dc320ecf`、`907544fe`、`d4775b3c`、`2ebc8a0d`、`e8bdaa84`、`3b9fa39c`）。实现与门禁见 `audit/15-awardat-fixes.md`。
+- 所有 Libs 依赖项仍未动（`file.cc` 的属性判目录、`save_script`、ENTER 键等）；本报告 §2 的评估仍有效。

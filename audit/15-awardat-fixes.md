@@ -1,4 +1,4 @@
-# awardat fork 修复合入记录（A1–A4 + OP-021 follow-up，2026-12-26）
+# awardat fork 修复合入记录（A1–A7 + OP-021 follow-up，2026-12-26）
 
 来源筛选：`audit/14-awardat-fork-review.md`（fork `main@0e2512b`）。
 起点：`build-125-opt` = `8c205335`。本次只改固件 4 个文件，未动 Libs / 验证链源码 / 文档之外的工具。
@@ -61,9 +61,52 @@
   - `python verification/emugii_gate.py --skip-build --tag awardat-final-emu02 --seconds 90` → **PASS**（210 行；Booting 2 / SystemBooting 1 / STATUS 2 / VMEnable 1；panic / Access Invalid / timeout / psense / noSystem / interrupted 全 0；注入 sys sha `1f8c9ffa…`）。
   - `python verification/emu03_visual.py --tag awardat-final-emu03 --seconds 285 --schedule 'f2@142,200,230,260' --golden-set desktop2 --diff-crop '22,190,553,409' --key-hold-ms 600` → **PASS**（410 行；3 shots / distinct 3；golden 3 帧 ratio **0.0000**，changed 0/116,289；异常标记全 0）。
   - artifacts：`out/emu02/runs/awardat-final-emu02/`、`out/emu03/runs/awardat-final-emu03/`。
-- **尚未做**：真机 D-65–D-69。
+- **真机未做**：D-65–D-75；第二批见 §5。
 
 ## 4. 未做 / 后续
-- 未动 A5（FTL OOM guards / 坏块缓存）、A6（`screen_1bpp`）、A7（KhiCAS 小修）与所有 Libs 依赖项；见 `audit/14-awardat-fork-review.md` §2/§7。
-- 待真机/非离线：`audit/09-device-pending.md` D-65–D-69（本轮新增）。
-- 回滚：按时间倒序 `git revert c3c4a552 62f6a2b7 a9a19b23 d3ad91ec 1b745f4f`（每个点也可单独 revert；docs 提交另算）。
+- A5–A7 已按第二批合入（见 §5）；所有 Libs 依赖项仍未动；见 `audit/14-awardat-fork-review.md` §2/§7。
+- 待真机/非离线：`audit/09-device-pending.md` D-65–D-75（本轮新增）。
+- 回滚：按时间倒序 `git revert 3b9fa39c e8bdaa84 2ebc8a0d d4775b3c 907544fe dc320ecf c3c4a552 62f6a2b7 a9a19b23 d3ad91ec 1b745f4f`（每个点也可单独 revert；docs 提交另算）。
+
+## 5. 第二批：A5–A7（2026-12-26 同日）
+
+| 编号 | 提交 | 文件 | 差异 |
+| :--- | :--- | :--- | :--- |
+| A5a | `dc320ecf` | `OSLoader/HAL/FTL_up.c` | +10 |
+| A5b | `907544fe` | `OSLoader/HAL/FTL_up.c` | +23/−2 |
+| A6 | `d4775b3c` | `System/applications/user/khicas/kcasporing_gl.c` | +4/−1 |
+| A7a | `2ebc8a0d` | `System/applications/user/khicas/khicas_stub.cpp` | +1/−1 |
+| A7b | `e8bdaa84` | `System/applications/user/khicas/khicas_stub.cpp` | +10/−6 |
+| A7c | `3b9fa39c` | `System/applications/user/khicas/kcasporing_gl.c` | +1 |
+
+### 5.1 A5a FTL 分配失败守卫
+- fork `2266d67`：`dhara_nand_mark_bad` 两次 `pvPortMalloc` 判空并释放已成功者；`dhara_nand_copy` 分配失败返回、读错误路径释放 `CopyBuffer`。
+
+### 5.2 A5b FTL 坏块状态缓存
+- fork `083bd9d5`：每块 2 bit、256 B loader `.bss`（未知/好/坏），`dhara_nand_is_bad` 查 RAM，`dhara_nand_mark_bad` 同步置坏，避免重复读 NAND 元数据。
+- **A/B（EMU 90 s，串口 `Flash IO_Reads` 第一/二次打印）**：无缓存基线 `awardat-final-emu02` 258→270；`awardat-a5a-emu02` 260→271；加缓存 `awardat-a5b-emu02` 260→270。**90 s 启动路径无可测差异**，不能据此宣称收益；收益/一致性待真机 D-71。
+
+### 5.3 A6 KhiCAS `screen_1bpp` 堆分配
+- fork `58c31f91`：`screen_1bpp` 由固定 guest 地址 `0x02000000`（不在 System 镜像段内、归属未定义）改为初始 0，由既有 `vGL_Initialize()` 的 `pvPortMalloc(H*W/8)` 分支分配（4,096 B 堆）。OP-020/036 已删除非法 free 路径。
+- 验证：构建 0/9；EMU-02 `awardat-a6-emu02` PASS；`e03-khicas-260` golden `awardat-a6-e03` PASS（4 帧 0.0000）。代价：首次进入 KhiCAS 后 4 KB 堆常驻，低内存设备行为待真机（D-72）。
+
+### 5.4 A7 KhiCAS 小修
+- A7a `b5243928`：`Bfile_FindFirst` 的 `*.*`→`*`，让无扩展名目录/文件（samples/）进入 KhiCAS 文件浏览器。需 Libs/file.cc 的 FAT 属性判目录修复才能彻底解决 0 字节文件误判；**Libs 未动**（D-73）。
+- A7b `520d6843`（按 OP-035 上下文手工折入）：`Bfile_CreateFile` 在 `size > 0` 时才 `f_expand`；空文件创建不再被 FatFs FR_DENIED 拒绝（D-74）。
+- A7c `92276bfd`：`vGL_getkey` 轮询循环加 5 ms `vTaskDelay`（fork 报 KhiCAS 待机 80–90 → ~50 mA；本环境未测功耗；D-75）。
+
+### 5.5 第二批验证 / 最终数值
+- 每点 worktree build：0 error / 9 warning；EMU-02：`awardat-a5a-emu02`、`awardat-a5b-emu02`、`awardat-a6-emu02`、`awardat-a7a-emu02`、`awardat-a7b-emu02`、`awardat-a7c-emu02` 均 PASS（dirty=false，head 对应上表）。A6 的 `e03-khicas-260` gold `awardat-a6-e03` PASS（4/4 0.0000）。
+- 全部源码：**7 文件 +153/−41**（`git diff --stat 8c205335..3b9fa39c -- OSLoader System`）。
+- canonical 最终（`SOURCE_DATE_EPOCH=1700000000`）clean build ×2：0 error / 9 warning；`sys`/`rom.bin` 两次同哈希，SB 两次不同（已知）。
+
+| 产物 | 基线（`085adc…`） | 第一批后 | 第二批最终 |
+| :--- | ---: | ---: | ---: |
+| `ExistOS.sys` | 4,658,640 | 4,658,752 | **4,658,776 B / `6c2a5f40…`** |
+| `rom.bin` | 98,972 | 99,656 | **99,784 B / `5e93611e…`** |
+| `OSLoader.sb` | 99,200 | 99,888 | **100,016 B** |
+
+- 最终 `sys.elf`：text 4,654,243 / data 4,524 / bss 28,904 / dec 4,687,671；`rom.elf`：97,664 / 2,120 / 388,432 / 488,216。
+- 最终 canonical 门禁（HEAD `3b9fa39c`，dirty=false）：`awardat-final2-emu02`（首跑 99 行仍 PASS）与复跑 `awardat-final2-emu02b`（210 行，STATUS 2）均 PASS；`awardat-final2-emu03` PASS（315 s、657 行、4 shots / 3 distinct；`e03-khicas-260` 4/4 0.0000）。
+- 编码门禁 OK（353 files）；`git diff --check 8c205335..3b9fa39c` exit 0。
+- **真机未做**：D-65–D-75；Libs 依赖项未做。

@@ -7,7 +7,7 @@
 
 ## 当前状态
 
-> **awardat fork 修复合入（2026-12-26）**：`build-125-opt` 新增 5 个单点提交 `1b745f4f`（A1 配置 JSON）、`d3ad91ec`（A2 context SWI 边界）、`a9a19b23`（A3 CDC 参数）、`62f6a2b7`（A4 PING 断开恢复）、`c3c4a552`（OP-021 follow-up/B1：BUSY 超时不再丢弃 DIV 写入）；4 文件 **+104/−31**，全部 ff 合并。每点 worktree build 0 error / 9 warning、EMU-02 PASS（`awardat-a1-emu02-clean`…`awardat-a5-emu02`）；canonical SDE clean build ×2 **0 error / 9 warning**：`sys` 4,658,752 B / `1f8c9ffa…`、`rom.bin` 99,656 B / `2a7a6b79…`、`sb` 99,888 B（hash 不承诺复现）；最终 canonical EMU-02 `awardat-final-emu02` **PASS**、EMU-03 `awardat-final-emu03` **PASS**（3 帧 golden 0.0000，HEAD `5a50673b`，dirty=false）；编码门禁 OK、`git diff --check` OK。**A5–A7（FTL/KhiCAS）未动**；真机新增 `D-65`–`D-69`。详见 `audit/15-awardat-fixes.md`。
+> **awardat fork 修复合入（2026-12-26，A1–A7 完成）**：`build-125-opt` 共 11 个单点固件提交（A1 `1b745f4f`、A2 `d3ad91ec`、A3 `a9a19b23`、A4 `62f6a2b7`、B1 `c3c4a552`、A5a `dc320ecf`、A5b `907544fe`、A6 `d4775b3c`、A7a `2ebc8a0d`、A7b `e8bdaa84`、A7c `3b9fa39c`）；7 文件 **+153/−41**，全部 ff 合并。每点 worktree build 0 error / 9 warning、EMU-02 PASS；canonical SDE clean build ×2 **0 error / 9 warning**：`sys` 4,658,776 B / `6c2a5f40…`、`rom.bin` 99,784 B / `5e93611e…`、`sb` 100,016 B（hash 不承诺复现）；编码门禁 OK、`git diff --check` OK。最终 EMU-02 `awardat-final2-emu02b` **PASS**、EMU-03 `awardat-final2-emu03` **PASS**（e03-khicas-260 4/4 golden 0.0000；HEAD `3b9fa39c`，dirty=false）。**A5b 坏块缓存的 90 s EMU `Flash IO_Reads` A/B 无可测差异（260→270 = 基线），收益待真机**；真机待验 D-65–D-75；Libs 依赖项未动。详见 `audit/15-awardat-fixes.md` §5。
 > **最终离线交付刷新（2026-12-26）**：代码头 `102a9e0`（154 commits ahead `af62335`）。固定 `SOURCE_DATE_EPOCH=1700000000` 干净重建 **0 error / 9 warning**；`ExistOS.sys` 4,658,640 B / sha256 `085adc39…`、`rom.bin` 98,972 B / `79f3c2cd…` 与 canonical 逐字节一致。EMU-02 `lead-final-emu02` **PASS**（90 s、223 行、异常标记 0、`git_dirty=false`）；EMU-03 `lead-final-emu03` **PASS**（285 s、600 行、3 帧 golden 0.0000）；编码门禁 OK（353 files）；`git diff --check` OK。PR 物料刷新为 **v6**（`audit/07-pr-build-125-opt.md` / `out/pr/`）；**仍唯一未闭环：真机验证 64 项（D-01–D-64）**。详见 `audit/10-final-delivery.md`。
 
 > **离线尾巴补做（2026-12-26）**：E-03 golden 集已入库 `verification/golden/e03-khicas-260/` 并复验 `e03-shipped-r01` PASS（4/4, ratio 0.0000）；OP-020 OOM 注入完成（`op020-oom-fixed` 失败后正常回 UI，负向对照命中 `Access Invalid Address:01fffffc` / 画面 `System Panic![MEMORY UNMAP]`）；负向对照暴露 gate 对 `Access Invalid Address` 漏判，已补入默认失败判据（`baa8eb7`）并复跑 `lead-tail-emu02` / `lead-tail-emu03` PASS。详见 `audit/11-offline-tail.md`。
@@ -308,4 +308,4 @@
 
 
 ## 外部 fork 复核（2026-12-26，只读）
-- awardat/ExistOS-For-HP39GII 对 build-125-opt 的改动筛选/合并建议：见 `audit/14-awardat-fork-review.md`（Gap A1–A7；含 OP-021 BUSY 等待的真机冲突警示）；**复核阶段只读；随后已按建议合入 A1–A4 + OP-021 follow-up（B1），见 `audit/15-awardat-fixes.md`；A5–A7 未动。**
+- awardat/ExistOS-For-HP39GII 对 build-125-opt 的改动筛选/合并建议：见 `audit/14-awardat-fork-review.md`（Gap A1–A7；含 OP-021 BUSY 等待的真机冲突警示）；**复核阶段只读；随后已按建议合入 A1–A4、OP-021 follow-up（B1）与第二批 A5–A7，见 `audit/15-awardat-fixes.md`；Libs 依赖项未动。**
