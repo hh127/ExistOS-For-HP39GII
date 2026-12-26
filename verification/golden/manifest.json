@@ -1,17 +1,17 @@
 {
   "manifest_version": 1,
   "recorded_at": "2026-12-26",
-  "note": "EMU-03 golden frames used by emu03_visual.py --golden-set <name> --diff-crop 22,190,553,409. Captured from the EmuGII chain pinned in emulator-lock.json. Sets: desktop2 (boot to desktop, 3 frames); e03-khicas-260 (4 frames: desktop 200/230/260 + KhiCAS banner 300; schedule f2@142,200,230,260,enter@265,300 --key-hold-ms 600). Regenerate with --update-golden only for intentional UI changes.",
+  "note": "EMU-03 golden frames used by emu03_visual.py --golden-set <name> --diff-crop 22,190,553,409. Captured from the EmuGII chain pinned in emulator-lock.json. Sets: desktop2 (boot to desktop, 3 frames); e03-khicas-260 (4 frames: desktop 200/230/260 + KhiCAS banner 300; schedule f2@142,200,230,260,enter@265,300 --key-hold-ms 600). 2026-12-26: golden frames refreshed after the OP-009d follow-up cleanup (boot prompt remnants and full-window resume repaint removed). Regenerate with --update-golden only for intentional UI changes.",
   "sets": {
     "desktop2": {
-      "shot-200.png": "64e06625b4b8206ea082b724b9837a948bc80883e2b67c11f02343f67b7242d9",
-      "shot-230.png": "b8f21ec4b27cb4018a36ac2c786bab8f1288a820952da9409221df332c6c3de4",
-      "shot-260.png": "46ea25e603f82b0ac961a388ae5f3675c1aef15ec1ecc7fb77050208dfbe9624"
+      "shot-200.png": "bcaa62a951285268f180bc85c3a6fddd58e6368a97cd1dfab9863332813c9cca",
+      "shot-230.png": "ff92171f6ea0aabf7a98fdc6bae0497bc4bd5c5ad6759ab7cf2f63263d405394",
+      "shot-260.png": "4ca2fea4a417bfabb81ed7fedc333cdfd71801d2fc1bee244d0363e57dc008a7"
     },
     "e03-khicas-260": {
-      "shot-200.png": "9f556b2bcf99f6ac619bc44fc7b4da06b885b52c363274eec5d483f7d2b1ff0d",
-      "shot-230.png": "9f556b2bcf99f6ac619bc44fc7b4da06b885b52c363274eec5d483f7d2b1ff0d",
-      "shot-260.png": "e4cbf0b7952fca6ddb8bd44fdab120365ecb2953df74ec9cf326aafab7d45d9d",
+      "shot-200.png": "2371f20c8016baa7a9d9c0a909ff41eaebd3932b38cbac66dcd2dc61dbf4dff3",
+      "shot-230.png": "2371f20c8016baa7a9d9c0a909ff41eaebd3932b38cbac66dcd2dc61dbf4dff3",
+      "shot-260.png": "e43280dd57edbd99745f8043ae268520c773a807b92e499eaeecbe5c379a7705",
       "shot-300.png": "38bb176c35dc97c88ab767e616e617ed31d1ba2d26ad1050db28026e3260abd1"
     }
   }

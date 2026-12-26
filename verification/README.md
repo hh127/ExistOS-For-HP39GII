@@ -96,9 +96,10 @@ desktop region. `--update-golden` rewrites a golden set (only for intentional UI
 commit the new PNGs together with `golden/manifest.json`).
 
 Golden sets shipped: `desktop2` (boot to desktop, 3 frames) and `e03-khicas-260`
-(4 frames: desktop 200/230/260 + KhiCAS banner 300). The historical gates used a
-ratio of 0.0000 for unchanged builds and 0.001462 (170/116,289 px) as the OP-009d visual
-baseline.
+(4 frames: desktop 200/230/260 + KhiCAS banner 300). After the 2026-12-26 OP-009d
+follow-up (clean first-boot frame + full-window resume repaint) the goldens are the
+clean frames and the resume diff is 0.0000; the old 0.001462 (170/116,289 px) value is
+historical (pre-cleanup).
 
 Opt-in evidence helpers (default behaviour unchanged when unused):
 

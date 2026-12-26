@@ -123,3 +123,10 @@ flush 尺寸：整屏 256×127 = 32,512 B < `llapi.c` 的 33×1024 上限（`lla
 - 本 OP 使用**自然 A/B**（修复前后同 schedule 的 C4-b 恢复帧），未插入任何 TEMP 标记；`git grep -n "TEMP" -- System/graphics/UICore.h System/graphics/UICore.cpp` 无命中。
 - 回滚：`git revert 235576b`（2 文件），随后重跑 clean build + EMU-02 + EMU-03 golden + C4-b 复测。
 
+
+## 8. 2026-12-26 残差收尾（V1 关闭）
+
+- 恢复帧残差 **170 px（0.001462）→ 0 px（0.0000）**，见 `audit/12-op009d-residual.md`。
+- 根因 1：`enableFuncKey()` 把 `height` 从 127 缩到 96，恢复后的 `refreshWindow()` 只画到 y=95（左边框 y=96–126 与底边缺失）。修复：保留原 height。
+- 根因 2：首次启动 `checkFS()` 的提示字形在 x=0 / y=109–110 残留（旧 golden 约 52 px）；`UI_Task` 在首次 `drawPage()` 前增加 `refreshWindow()`。
+- 源码提交 `1e89c3a`（`System/graphics/UICore.h` / `UICore.cpp`，+8/−1）；golden `desktop2` / `e03-khicas-260` 已刷新并复验 0.0000。
