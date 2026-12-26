@@ -7,6 +7,7 @@
 
 ## 当前状态
 
+> **awardat fork 修复合入（2026-12-26）**：`build-125-opt` 新增 5 个单点提交 `1b745f4f`（A1 配置 JSON）、`d3ad91ec`（A2 context SWI 边界）、`a9a19b23`（A3 CDC 参数）、`62f6a2b7`（A4 PING 断开恢复）、`c3c4a552`（OP-021 follow-up/B1：BUSY 超时不再丢弃 DIV 写入）；4 文件 **+104/−31**，全部 ff 合并。每点 worktree build 0 error / 9 warning、EMU-02 PASS（`awardat-a1-emu02`…`awardat-a5-emu02`）；canonical SDE clean build ×2 **0 error / 9 warning**：`sys` 4,658,752 B / `1f8c9ffa…`、`rom.bin` 99,656 B / `2a7a6b79…`、`sb` 99,888 B（hash 不承诺复现）；编码门禁 OK、`git diff --check` OK。**A5–A7（FTL/KhiCAS）未动**；真机新增 `D-65`–`D-69`。详见 `audit/15-awardat-fixes.md`。
 > **最终离线交付刷新（2026-12-26）**：代码头 `102a9e0`（154 commits ahead `af62335`）。固定 `SOURCE_DATE_EPOCH=1700000000` 干净重建 **0 error / 9 warning**；`ExistOS.sys` 4,658,640 B / sha256 `085adc39…`、`rom.bin` 98,972 B / `79f3c2cd…` 与 canonical 逐字节一致。EMU-02 `lead-final-emu02` **PASS**（90 s、223 行、异常标记 0、`git_dirty=false`）；EMU-03 `lead-final-emu03` **PASS**（285 s、600 行、3 帧 golden 0.0000）；编码门禁 OK（353 files）；`git diff --check` OK。PR 物料刷新为 **v6**（`audit/07-pr-build-125-opt.md` / `out/pr/`）；**仍唯一未闭环：真机验证 64 项（D-01–D-64）**。详见 `audit/10-final-delivery.md`。
 
 > **离线尾巴补做（2026-12-26）**：E-03 golden 集已入库 `verification/golden/e03-khicas-260/` 并复验 `e03-shipped-r01` PASS（4/4, ratio 0.0000）；OP-020 OOM 注入完成（`op020-oom-fixed` 失败后正常回 UI，负向对照命中 `Access Invalid Address:01fffffc` / 画面 `System Panic![MEMORY UNMAP]`）；负向对照暴露 gate 对 `Access Invalid Address` 漏判，已补入默认失败判据（`baa8eb7`）并复跑 `lead-tail-emu02` / `lead-tail-emu03` PASS。详见 `audit/11-offline-tail.md`。
@@ -304,3 +305,7 @@
 | `EMU-02` | 统一验证入口：构建 → 注入 → 限时冒烟 → 关键日志断言 → 机器可读结果（`result.json` + 单行 `RESULT`） | **已完成 2026-11-28** | 入口 `out/emu02/emu02.ps1`（仓库外）；自测两条均 PASS（仅运行时 95 行串口 / 含构建 13 s、0 error / 0 warning），断言覆盖 Booting/SystemBooting/SYSTEM STATUS/VM Enable 与 panic/timeout/psense 零值；说明见 `audit/05-emu02-harness.md` | `—`（仅 audit 文档与仓外脚本；源码/模拟器零改动） |
 | `EMU-03` | 图形/按键自动化：LCD 截图 + 键盘注入 + **稳定态**像素 golden 门禁，支撑图形层视觉回归 | **部分完成 2026-11-28（修订）**：V3 已完成；V2/V4/V5 未做；**V1 点击不成立（已回退）** | V3：键盘对照 match ratio 0.0011、mismatch→FAIL；V1：QMP 点击 400/800 ms 均无效果（早前“0 差异”为假通过）；F2→F5 文件管理器路径实测可达；详见 `audit/06-emu03-graphics-keys.md` §4.3/§4.4 | `—`（仅 audit 文档与仓外脚本；源码/模拟器零改动） |
 | `EMU-04` | EmuGII 外部修改（`stmp3770_lcdif.c`）登记与基线还原策略 | **已完成登记**（`out/phase0/emugii-local-diff.patch`） | — | — |
+
+
+## 外部 fork 复核（2026-12-26，只读）
+- awardat/ExistOS-For-HP39GII 对 build-125-opt 的改动筛选/合并建议：见 `audit/14-awardat-fork-review.md`（Gap A1–A7；含 OP-021 BUSY 等待的真机冲突警示）；本轮未改固件源码、未构建。
