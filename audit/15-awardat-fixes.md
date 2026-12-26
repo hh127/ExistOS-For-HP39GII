@@ -110,3 +110,4 @@
 - 最终 canonical 门禁（HEAD `3b9fa39c`，dirty=false）：`awardat-final2-emu02`（首跑 99 行仍 PASS）与复跑 `awardat-final2-emu02b`（210 行，STATUS 2）均 PASS；`awardat-final2-emu03` PASS（315 s、657 行、4 shots / 3 distinct；`e03-khicas-260` 4/4 0.0000）。
 - 编码门禁 OK（353 files）；`git diff --check 8c205335..3b9fa39c` exit 0。
 - **真机未做**：D-65–D-75；Libs 依赖项未做。
+- **push / CI（2026-12-26）**：`origin/build-125-opt` 已推送至 `9e2ec101`；草稿 PR #1 的 Actions run [51908412092](https://github.com/hh127/ExistOS-For-HP39GII/actions/runs/51908412092) **success**（编码门禁、工具链断言、CMake build、可复现检查、manifest、artifact 上传全部成功）。
