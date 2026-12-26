@@ -539,9 +539,16 @@ void parseCDCCommand(char *cmd) {
     }
 
     if (memcmp(cmd, "ERASEB", 6) == 0) {
-        uint32_t erase_blk = 30;
-        sscanf(cmd, "ERASEB:%ld", &erase_blk);
-        printf("ERASEB:%ld\n", erase_blk);
+        uint32_t erase_blk;
+        if (sscanf(cmd, "ERASEB:%lu", &erase_blk) != 1) {
+            MscSetCmd("ERR:INV\n");
+            return;
+        }
+        if (erase_blk >= MTD_getDeviceInfo()->Blocks) {
+            MscSetCmd("ERR:BLK\n");
+            return;
+        }
+        printf("ERASEB:%lu\n", (unsigned long)erase_blk);
 
         MTD_ErasePhyBlock(erase_blk);
 
@@ -551,11 +558,22 @@ void parseCDCCommand(char *cmd) {
     }
 
     if (memcmp(cmd, "PROGP", 5) == 0) {
-        uint32_t prog_page = 1111;
-        uint32_t wrMeta;
+        uint32_t prog_page, wrMeta;
         uint8_t mtbuff[32];
-        sscanf(cmd, "PROGP:%ld,%ld", &prog_page, &wrMeta);
-        printf("PROGP:%ld,%ld\n", prog_page, wrMeta);
+        if (sscanf(cmd, "PROGP:%lu,%lu", &prog_page, &wrMeta) != 2) {
+            MscSetCmd("ERR:INV\n");
+            return;
+        }
+        mtdInfo_t *nand_info = MTD_getDeviceInfo();
+        {
+            uint32_t total_pages = nand_info->Blocks * nand_info->PagesPerBlock;
+            if ((CDC_BINMODE_BUFSIZE / 2048) > total_pages ||
+                prog_page > total_pages - (CDC_BINMODE_BUFSIZE / 2048)) {
+                MscSetCmd("ERR:PG\n");
+                return;
+            }
+        }
+        printf("PROGP:%lu,%lu\n", (unsigned long)prog_page, (unsigned long)wrMeta);
 
         if (wrMeta) {
             // mtbuff = pvPortMalloc(19);
@@ -587,8 +605,17 @@ void parseCDCCommand(char *cmd) {
 
     if (memcmp(cmd, "MKNCB", 5) == 0) {
         uint32_t stblock, pages;
-        sscanf(cmd, "MKNCB:%ld,%ld", &stblock, &pages);
-        printf("MKNCB:%ld,%ld\n", stblock, pages);
+        if (sscanf(cmd, "MKNCB:%lu,%lu", &stblock, &pages) != 2) {
+            MscSetCmd("ERR:INV\n");
+            return;
+        }
+        mtdInfo_t *nand_info = MTD_getDeviceInfo();
+        if (stblock >= nand_info->Blocks ||
+            pages > nand_info->Blocks * nand_info->PagesPerBlock) {
+            MscSetCmd("ERR:BLK\n");
+            return;
+        }
+        printf("MKNCB:%lu,%lu\n", (unsigned long)stblock, (unsigned long)pages);
         mkSTMPNandStructure(stblock, pages);
         MscSetCmd("MKOK\n");
 
@@ -681,8 +708,8 @@ void tud_cdc_rx_cb(uint8_t itf) {
 
     if (g_CDC_TransTo == CDC_PATH_LOADER) {
         nRead = tud_cdc_available();
-        if (nRead < sizeof(cdc_path_loader_buffer)) {
-            tud_cdc_read(cdc_path_loader_buffer, sizeof(cdc_path_loader_buffer));
+        if (nRead > 0 && nRead < (int32_t)sizeof(cdc_path_loader_buffer)) {
+            tud_cdc_read(cdc_path_loader_buffer, nRead);
             cdc_path_loader_buffer[nRead] = 0;
             printf("cmd:%s\n", cdc_path_loader_buffer);
 
