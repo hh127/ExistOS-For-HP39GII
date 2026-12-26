@@ -21,13 +21,15 @@
 #include "UI_build_stamp.h"
 #include "SystemConfig.h"
 
-// ÉùÃ÷enableMemSwapº¯Êý
+// å£°æ˜ŽenableMemSwapå‡½æ•°
 extern "C" void enableMemSwap(bool enable);
 
 #include "ExistOSlogo.h"
 
 #include "filesystem/fatfs/ff.h"
 #include "SystemFs.h"
+
+#include "crush/CrashLog.h"
 
 #include <malloc.h>
 
@@ -43,7 +45,7 @@ extern "C" {
 
 extern const unsigned char gImage_khicas_ico[48 * 48];
 
-// ÒÆ³ý¾²Ì¬±äÁ¿£¬¸ÄÎªÊ¹ÓÃÅäÖÃÏµÍ³
+// ç§»é™¤é™æ€å˜é‡ï¼Œæ”¹ä¸ºä½¿ç”¨é…ç½®ç³»ç»Ÿ
 // static char power_save = ' ';
 // static int language = UI_LANG_EN;
 
@@ -53,6 +55,7 @@ UI_Msgbox *msgbox;
 SimpShell *console;
 
 bool UIForceRefresh = false;
+bool clockFrameDrawn = false;
 
 bool isMsgBoxShow = false;
 
@@ -73,6 +76,25 @@ struct strNode {
     struct strNode *next;
 };
 
+#define UI_DIR_NAME_MAX (FF_LFN_BUF + 1)
+#define UI_PATH_MAX 2048
+
+/* OP-009j(R5b): report truncation instead of silently building a clipped path
+ * that may name a different existing object (delete then hits the wrong one). */
+static bool ui_path_append(TCHAR *dst, size_t dstsz, const TCHAR *src) {
+    size_t d = strlen(dst);
+    size_t s = strlen(src);
+    if (d + s >= dstsz) {
+        s = dstsz - 1 - d;
+        memcpy(dst + d, src, s);
+        dst[d + s] = 0;
+        return false;
+    }
+    memcpy(dst + d, src, s);
+    dst[d + s] = 0;
+    return true;
+}
+
 TCHAR *suffix;
 TCHAR *pathNow;
 TCHAR **dirItemNames;
@@ -91,7 +113,7 @@ void keyupConsole(Keys_t key);
 unsigned long getFileCounts(TCHAR *path);
 void refreshFileNames(TCHAR *path, TCHAR **names, bool *info, unsigned long *counts);
 void refreshDir();
-void getWholePath(TCHAR *ans);
+bool getWholePath(TCHAR *ans);
 void getSuffix(TCHAR *ret, TCHAR *filename); // get suffix without a dot.
 
 size_t getOnChipHeapAllocated();
@@ -163,7 +185,7 @@ int exf_getfree(uint8_t *drv, uint32_t *total, uint32_t *free) {
     UI_Enable_Mem_Swap = UI_Enable_Mem_Swap_##lang;
 
 void UI_SetLang(int lang) {
-    // ±£´æÓïÑÔÉèÖÃµ½ÅäÖÃÏµÍ³
+    // ä¿å­˜è¯­è¨€è®¾ç½®åˆ°é…ç½®ç³»ç»Ÿ
     config_set_language(lang);
     
     switch (lang) {
@@ -193,7 +215,19 @@ static char msg1[] = "!!Out of Memory!!";
 static char msg2[] = "Enable Mem Swap or use";
 static char msg3[] = "memory Compression.";
 static char msg4[] = "[ON]+[F6] > Reboot";
+/* OP-009j(R5b): the malloc-failure hook may run in any task context (even
+ * before uidisp exists). Only latch a flag here; the UI task renders it at a
+ * safe point, so no display state is touched concurrently. */
+static volatile uint32_t ui_oom_pending = 0;
 void UI_OOM() {
+    ui_oom_pending = 1;
+}
+
+static void ui_show_oom_screen() {
+    if (!uidisp) {
+        return;
+    }
+    uidisp->flush_dirty();
     uidisp->emergencyBuffer();
     uidisp->draw_box(0, 0, 255, 126, 192, 192);
     uidisp->draw_box(8, 8, 247, 118, 0, 0);
@@ -203,6 +237,7 @@ void UI_OOM() {
     __puts(msg2, sizeof(msg2), 2, 12);
     __puts(msg3, sizeof(msg3), 3, 12);
     __puts(msg4, sizeof(msg4), 5, 12);
+    uidisp->flush_dirty();
 }
 
 void pageUpdate() {
@@ -217,8 +252,16 @@ void pageUpdate() {
     }
 
     if (curPage <= 2) {
-        uidisp->draw_box(180, 0, 255, 11, -1, 0);
-        uidisp->draw_printf(180, 0, 16, 255, -1, "%s", timeStr);
+        static char lastTime[9] = {0};
+        if (strcmp(timeStr, lastTime) != 0) {
+            if (!clockFrameDrawn) {
+                uidisp->draw_box(180, 0, 255, 11, -1, 0);
+                clockFrameDrawn = true;
+            }
+            uidisp->draw_printf(180, 0, 16, 255, -1, "%s", timeStr);
+            strncpy(lastTime, timeStr, 8);
+            lastTime[8] = 0;
+        }
     }
 
     if (curPage == 3) {
@@ -277,7 +320,7 @@ void pageUpdate() {
 
             line = 3;
             uidisp->draw_printf(DISPX + (DISPW - (8 * 29)) / 2, DISPY - 8 + 16 * line++, 16, 64, 255, "Open Source Firmware Project");
-            uidisp->draw_printf(DISPX + (DISPW - (16 * 9 + 8 * 7)) / 2, DISPY - 8 + 16 * line++, 16, 64, 255, "HP39GII¿ªÔ´¹Ì¼þÏîÄ¿");
+            uidisp->draw_printf(DISPX + (DISPW - (16 * 9 + 8 * 7)) / 2, DISPY - 8 + 16 * line++, 16, 64, 255, "HP39GIIå¼€æºå›ºä»¶é¡¹ç›®");
             uidisp->draw_printf(DISPX + 16, DISPY - 4 + 16 * line, 8, 64, 255, "github.com/ExistOS-Team");
             uidisp->draw_printf(DISPX + DISPW - 16 - 6 * 21, DISPY - 4 + 16 * line + 8, 8, 64, 255, "/ExistOS-For-HP39GII");
         }
@@ -287,6 +330,7 @@ void pageUpdate() {
 }
 
 void drawPage(int page) {
+    clockFrameDrawn = false;
 
     uidisp->draw_box(mainw->content_x0,
                      mainw->content_y0,
@@ -314,6 +358,9 @@ void drawPage(int page) {
         break;
 
     case 2:
+        if ((dirItemNames == NULL) || (dirItemInfos == NULL)) {
+            break; /* OP-009g(R3): never dereference a failed refresh. */
+        }
         uidisp->draw_box(DISPX, DISPY + 16, 255, DISPY + 16, -1, 0);
         uidisp->draw_printf(DISPX, DISPY, 16, 0, 255, "%d item(s) [%s] (%d/%d)", *filesCount, pathNow, (*filesCount == 0 ? 0 : *pageNow), *pageAll);
         for (int i = 1; i <= 5 && ((*pageNow - 1) * 5 + i) <= *filesCount; i++) {
@@ -338,14 +385,18 @@ void drawPage(int page) {
 void UI_Refrush() {
     mainw->refreshWindow();
     drawPage(curPage);
+    uidisp->flush_dirty();
 }
 
 void UI_Suspend() {
+    uidisp->flush_dirty();
     uidisp->releaseBuffer();
 }
 
 void UI_Resume() {
     uidisp->restoreBuffer();
+    uidisp->invalidateAll(); /* OP-009d: full repaint after resume */
+    UIForceRefresh = true; /* OP-009f: repaint before the first flush (no blank frame) */
 }
 
 void refreshIndicator() {
@@ -421,6 +472,7 @@ void keyMsg(uint32_t key, int state) {
                 uidisp->draw_printf(128 - 14 * 6 / 2, 74, 12, 0, 255, "Shutting down");
 
                 printf("Trig Power Off\n");
+                uidisp->flush_dirty(); /* OP-009f: show the shutdown frame before power off */
 
                 if (curPage == 2) {
                     f_closedir(&fileManagerDir);
@@ -521,20 +573,21 @@ void keyMsg(uint32_t key, int state) {
                     if (msgbox->show()) {
                         msgbox->setText("Please wait...");
                         drawPage(curPage);
+                        uidisp->flush_dirty(); /* OP-009f: show progress frame */
 
-                        strcat(pathNow, dirItemNames[(*pageNow - 1) * 5 + *selectedItem - 1]);
+                        /* OP-009j(R5b): refuse the delete when the path cannot be
+                         * fully represented in UI_PATH_MAX; a truncated path may
+                         * name a different existing object. */
+                        bool path_ok = getWholePath(pathNow);
+                        path_ok = ui_path_append(pathNow, UI_PATH_MAX, dirItemNames[(*pageNow - 1) * 5 + *selectedItem - 1]) && path_ok;
+                        if (path_ok) {
+                            FS_DeleteFolderOrFile(pathNow);
 
-                        // if (dirItemInfos[(*pageNow - 1) * 5 + *selectedItem - 1]) {
-                        //     f_unlink(pathNow);
-                        // } else {
-                        //     // strcat(pathNow, "/");
-                        //     deleteFiles(pathNow);
-                        // }
-
-                        FS_DeleteFolderOrFile(pathNow);
-
-                        getWholePath(pathNow);
-                        refreshDir();
+                            getWholePath(pathNow);
+                            refreshDir();
+                        } else {
+                            printf("FS: path too long, delete rejected.\n");
+                        }
                     }
                     isMsgBoxShow = false;
                     delete msgbox;
@@ -550,8 +603,30 @@ void keyMsg(uint32_t key, int state) {
                 selectedItem = (unsigned char *)malloc(sizeof(unsigned char)); // 1 to 5
 
                 pathList = (struct strNode *)malloc(sizeof(struct strNode)); // head node.
+                if ((suffix == NULL) || (filesCount == NULL) || (pageNow == NULL) || (pageAll == NULL) || (selectedItem == NULL) || (pathList == NULL)) {
+                    if (suffix) { free(suffix); }
+                    if (filesCount) { free(filesCount); }
+                    if (pageNow) { free(pageNow); }
+                    if (pageAll) { free(pageAll); }
+                    if (selectedItem) { free(selectedItem); }
+                    if (pathList) { free(pathList); }
+                    printf("VMM: UI alloc failed\n");
+                    break;
+                }
+
                 pathList->str = (TCHAR *)calloc(2, sizeof(TCHAR));
-                pathNow = (TCHAR *)calloc(2048, sizeof(TCHAR));
+                pathNow = (TCHAR *)calloc(UI_PATH_MAX, sizeof(TCHAR));
+                if ((pathList->str == NULL) || (pathNow == NULL)) {
+                    free(suffix);
+                    free(filesCount);
+                    free(pageNow);
+                    free(pageAll);
+                    free(selectedItem);
+                    if (pathList->str) { free(pathList->str); }
+                    free(pathList);
+                    printf("VMM: UI alloc failed\n");
+                    break;
+                }
                 pathList->next = nullptr;
                 pathList->prev = nullptr;
                 pathList_firstNode = pathList; // record head node.
@@ -571,8 +646,29 @@ void keyMsg(uint32_t key, int state) {
 
                         dirItemNames = (TCHAR **)calloc(*filesCount, sizeof(TCHAR *));
                         dirItemInfos = (bool *)calloc(*filesCount, sizeof(bool));
-                        for (int i = 0; i < *filesCount; i++) {
-                            dirItemNames[i] = (TCHAR *)calloc(255, sizeof(TCHAR));
+                        if ((dirItemNames == NULL) || (dirItemInfos == NULL)) {
+                            if (dirItemNames) { free(dirItemNames); }
+                            if (dirItemInfos) { free(dirItemInfos); }
+                            dirItemNames = NULL;
+                            dirItemInfos = NULL;
+                            printf("VMM: UI alloc failed\n");
+                            break;
+                        }
+                        int ui_i = 0;
+                        for (ui_i = 0; ui_i < *filesCount; ui_i++) {
+                            dirItemNames[ui_i] = (TCHAR *)calloc(UI_DIR_NAME_MAX, sizeof(TCHAR));
+                            if (dirItemNames[ui_i] == NULL) {
+                                while (ui_i > 0) { ui_i--; free(dirItemNames[ui_i]); }
+                                free(dirItemNames);
+                                free(dirItemInfos);
+                                dirItemNames = NULL;
+                                dirItemInfos = NULL;
+                                printf("VMM: UI alloc failed\n");
+                                break;
+                            }
+                        }
+                        if (dirItemNames == NULL) {
+                            break;
                         }
 
                         refreshFileNames(pathNow, dirItemNames, dirItemInfos, filesCount);
@@ -705,16 +801,24 @@ void keyMsg(uint32_t key, int state) {
                     if (dirItemInfos[(*pageNow - 1) * 5 + *selectedItem - 1] == false) {
                         // open a folder
 
-                        pathList->next = (struct strNode *)malloc(sizeof(struct strNode)); // new node.
-                        (pathList->next)->prev = pathList;                                 // set prev node.
-                        (pathList->next)->next = nullptr;
+                        TCHAR *ui_dirName = dirItemNames[(*pageNow - 1) * 5 + *selectedItem - 1];
+                        struct strNode *ui_newNode = (struct strNode *)malloc(sizeof(struct strNode)); // new node.
+                        if (ui_newNode == NULL) {
+                            printf("VMM: UI alloc failed\n");
+                            break;
+                        }
+                        ui_newNode->str = (TCHAR *)calloc(strlen(ui_dirName) + 2, sizeof(TCHAR)); // new str (+ trailing slash).
+                        if (ui_newNode->str == NULL) {
+                            free(ui_newNode);
+                            printf("VMM: UI alloc failed\n");
+                            break;
+                        }
+                        ui_newNode->prev = pathList;                                       // set prev node.
+                        ui_newNode->next = nullptr;
+                        pathList = ui_newNode; // switch to next node.
 
-                        pathList = pathList->next; // switch to next node.
-
-                        pathList->str = (TCHAR *)calloc(strlen(dirItemNames[(*pageNow - 1) * 5 + *selectedItem - 1]) + 1, sizeof(TCHAR)); // new str.
-
-                        strcpy(pathList->str, dirItemNames[(*pageNow - 1) * 5 + *selectedItem - 1]);
-                        strcat(pathList->str, "/");
+                        strcpy(pathList->str, ui_dirName);
+                        (void)ui_path_append(pathList->str, strlen(ui_dirName) + 2, "/");
 
                         getWholePath(pathNow);
 
@@ -900,10 +1004,14 @@ void keyMsg(uint32_t key, int state) {
                     K(KEY_8, "8", "{", "Q", "q")
                     K(KEY_9, "9", "}", "R", "r")
                     K(KEY_VARS, "~", "`", "A", "a")
-                    K(KEY_MATH, "\b", "$", "B", "b")
+                    /* OP-016: MATH is a menu key; it must not emit '\b' (that
+                       erased the previous cell and underflowed cx at column 0). */
+                    K(KEY_MATH, "", "$", "B", "b")
                     K(KEY_ABC, "\'", "\'", "C", "c")
                     K(KEY_XTPHIN, "X", "e", "D", "d")
-                    K(KEY_BACKSPACE, "\x7F", "\x7F", "\x7F", "\x7F")
+                    /* OP-016: Backspace used to emit DEL (0x7F), which puts()
+                       drew as a glyph instead of deleting. */
+                    K(KEY_BACKSPACE, "\b", "\b", "\b", "\b")
                     K(KEY_SIN, "e", "E", "E", "e")
                     K(KEY_COS, "f", "F", "F", "f")
                     K(KEY_TAN, "g", "G", "G", "g")
@@ -935,18 +1043,21 @@ void keyMsg(uint32_t key, int state) {
 
 static void checkFS() {
     uint32_t disp_off_y = DISPY + 2;
-    FRESULT fres;
-    FATFS *fs = (FATFS *)pvPortMalloc(sizeof(FATFS));
-    uint32_t keys = ll_vm_check_key() & 0xFFFF;
+    uint32_t keys;
 
-    fres = f_mount(fs, FS_FLASH_PATH, 1);
-    if (fres != FR_OK) {
+    /* OP-018: mounting is SystemFs' job (SystemFSInit() already ran in
+       main_thread before this task was created).  Here we only report the
+       failure, let the user format, and then retry the mount. */
+    SystemFSInit();
+    if (!SystemFSIsReady()) {
         uidisp->draw_printf(0, disp_off_y + 16 * 0, 16, 0, -1, "The flash is not initialized.");
         uidisp->draw_printf(0, disp_off_y + 16 * 1, 16, 0, -1, "Press [F2] to format.");
 
         uidisp->draw_printf(0, disp_off_y + 16 * 2, 16, 0, -1, UI_FS_init1);
         uidisp->draw_printf(0, disp_off_y + 16 * 3, 16, 0, -1, UI_FS_init2);
+        uidisp->flush_dirty();
 
+        keys = ll_vm_check_key() & 0xFFFF;
         while (keys != KEY_F2) {
             vTaskDelay(pdMS_TO_TICKS(20));
             keys = ll_vm_check_key() & 0xFFFF;
@@ -954,12 +1065,18 @@ static void checkFS() {
 
         uidisp->draw_printf(0, disp_off_y + 16 * 5, 16, 0, -1, "Formatting...");
         uidisp->draw_printf(0, disp_off_y + 16 * 6, 16, 0, -1, UI_FS_init3);
+        uidisp->flush_dirty();
 
-        BYTE *work = (BYTE *)pvPortMalloc(FF_MAX_SS);
-        fres = f_mkfs(FS_FLASH_PATH, 0, work, FF_MAX_SS);
-        // printf("mkfs:%d\n", fres);
-        vPortFree(work);
+        FRESULT fres = (FRESULT)SystemFSFormat();
+        if (fres != FR_OK || !SystemFSIsReady()) {
+            uidisp->draw_printf(0, disp_off_y + 16 * 8, 16, 0, -1, "Format failed, the flash is not writable.");
+            uidisp->flush_dirty();
+        }
     }
+
+    /* The mount state is final here: create /crash now, and keep a failure
+       retryable (crash_log_save() calls crash_log_init() again). */
+    crash_log_init();
 }
 #define CONSH (DISPH / 8) /* 11 */
 #define CONSW (DISPW / 8) /* 31 */
@@ -1024,7 +1141,8 @@ void refreshFileNames(TCHAR *path, TCHAR **names, bool *info, unsigned long *cou
     f_opendir(&dir, path);
     for (int i = 0; i < *counts; i++) {
         if (f_readdir(&dir, &fno) == FR_OK) {
-            strcat(names[i], fno.fname);
+            strncpy(names[i], fno.fname, UI_DIR_NAME_MAX - 1);
+            names[i][UI_DIR_NAME_MAX - 1] = 0;
             if (fno.fattrib & AM_DIR) {
                 info[i] = false;
             } else {
@@ -1038,11 +1156,25 @@ void refreshFileNames(TCHAR *path, TCHAR **names, bool *info, unsigned long *cou
 }
 
 void refreshDir() {
-    for (int i = 0; i < *filesCount; i++) {
-        free(dirItemNames[i]);
+    if (dirItemNames != NULL) {
+        for (int i = 0; i < *filesCount; i++) {
+            free(dirItemNames[i]);
+        }
+        free(dirItemNames);
+        dirItemNames = NULL;
     }
-    free(dirItemNames);
-    free(dirItemInfos);
+    if (dirItemInfos != NULL) {
+        free(dirItemInfos);
+        dirItemInfos = NULL;
+    }
+
+    /* OP-009g(R3): the item arrays were just released.  Until the refresh
+       succeeds a stale *filesCount would make drawPage() read through a
+       NULL/dangling array, so report an empty directory instead. */
+    *filesCount = 0;
+    *pageNow = 1;
+    *pageAll = 0;
+    *selectedItem = 1;
 
     if (f_opendir(&fileManagerDir, pathNow) == FR_OK) {
         if (f_readdir(&fileManagerDir, &fileInfo) == FR_OK) {
@@ -1055,8 +1187,27 @@ void refreshDir() {
 
             dirItemNames = (TCHAR **)calloc(*filesCount, sizeof(TCHAR *));
             dirItemInfos = (bool *)calloc(*filesCount, sizeof(bool));
+            if ((dirItemNames == NULL) || (dirItemInfos == NULL)) {
+                if (dirItemNames) { free(dirItemNames); }
+                if (dirItemInfos) { free(dirItemInfos); }
+                dirItemNames = NULL;
+                dirItemInfos = NULL;
+                *filesCount = 0;
+                printf("VMM: UI alloc failed\n");
+                return;
+            }
             for (int i = 0; i < *filesCount; i++) {
-                dirItemNames[i] = (TCHAR *)calloc(255, sizeof(TCHAR));
+                dirItemNames[i] = (TCHAR *)calloc(UI_DIR_NAME_MAX, sizeof(TCHAR));
+                if (dirItemNames[i] == NULL) {
+                    for (int j = 0; j < i; j++) { free(dirItemNames[j]); }
+                    free(dirItemNames);
+                    free(dirItemInfos);
+                    dirItemNames = NULL;
+                    dirItemInfos = NULL;
+                    *filesCount = 0;
+                    printf("VMM: UI alloc failed\n");
+                    return;
+                }
             }
 
             refreshFileNames(pathNow, dirItemNames, dirItemInfos, filesCount);
@@ -1064,18 +1215,20 @@ void refreshDir() {
     }
 }
 
-void getWholePath(TCHAR *ans) {
-    memset(ans, 0, 512);
+bool getWholePath(TCHAR *ans) {
+    bool ok = true;
+    memset(ans, 0, UI_PATH_MAX);
     struct strNode *nodeNow = pathList_firstNode;
 
     for (;;) {
-        strcat(ans, nodeNow->str);
+        ok = ui_path_append(ans, UI_PATH_MAX, nodeNow->str) && ok;
         if (nodeNow->next == nullptr) {
             break;
         } else {
             nodeNow = nodeNow->next;
         }
     }
+    return ok;
 }
 
 void getSuffix(TCHAR *ret, TCHAR *filename) {
@@ -1087,30 +1240,35 @@ void getSuffix(TCHAR *ret, TCHAR *filename) {
                 dot = i;
         }
         dot++;
-        strncpy(ret, filename + dot, len - dot);
+        if ((dot >= len) || ((len - dot) > 63)) {
+            ret[0] = 0;
+        } else {
+            memcpy(ret, filename + dot, len - dot);
+            ret[len - dot] = 0;
+        }
     } else {
-        strcpy(ret, "");
+        ret[0] = 0;
     }
 }
 
 void UI_Task(void *) {
 
-    // ³õÊ¼»¯ÅäÖÃÏµÍ³
+    // åˆå§‹åŒ–é…ç½®ç³»ç»Ÿ
     config_init();
 
     uidisp = new UI_Display(LCD_PIX_W, LCD_PIX_H, ll_disp_put_area);
     mainw = new UI_Window(NULL, NULL, MAIN_WIN_TITLE, uidisp, 0, 0, LCD_PIX_W, LCD_PIX_H);
 
-    // ÏÈ³õÊ¼»¯ÎÄ¼þÏµÍ³
+    // å…ˆåˆå§‹åŒ–æ–‡ä»¶ç³»ç»Ÿ
     checkFS();
     
-    // È»ºó¼ÓÔØÅäÖÃÎÄ¼þ
+    // ç„¶åŽåŠ è½½é…ç½®æ–‡ä»¶
     config_load();
 
-    // Ê¹ÓÃÅäÖÃÏµÍ³ÖÐµÄÓïÑÔÉèÖÃ
+    // ä½¿ç”¨é…ç½®ç³»ç»Ÿä¸­çš„è¯­è¨€è®¾ç½®
     UI_SetLang(config_get_language());
     
-    // Ó¦ÓÃµçÔ´Ä£Ê½ÅäÖÃ
+    // åº”ç”¨ç”µæºæ¨¡å¼é…ç½®
     char power_save_mode = config_get_power_save();
     if (power_save_mode == 'S') {
         ll_cpu_slowdown_enable(1);
@@ -1120,20 +1278,25 @@ void UI_Task(void *) {
         ll_cpu_slowdown_enable(0);
     }
     
-    // Ó¦ÓÃ³äµç×´Ì¬ÅäÖÃ
+    // åº”ç”¨å……ç”µçŠ¶æ€é…ç½®
     if (config_get_enable_charge()) {
         ll_charge_enable(true);
     } else {
         ll_charge_enable(false);
     }
     
-    // Ó¦ÓÃÄÚ´æ½»»»ÅäÖÃ
+    // åº”ç”¨å†…å­˜äº¤æ¢é…ç½®
     if (config_get_enable_mem_swap()) {
         enableMemSwap(true);
     }
 
     mainw->setFuncKeys(MAIN_WIN_FKEY_BAR);
     mainw->enableFuncKey(true);
+
+    /* OP-009d tail: checkFS() may have left first-boot prompt pixels at x=0 or
+       in the 2-row gap before the function bar (drawPage starts at x=1/y=13).
+       Repaint the window once so the first real page starts from a clean frame. */
+    mainw->refreshWindow();
 
     drawPage(curPage);
     UI_keyScanner(NULL);
@@ -1190,6 +1353,11 @@ void UI_keyScanner(void *_) {
     uint32_t cnt = 0;
     for (;;) {
 
+        if (ui_oom_pending) {
+            ui_oom_pending = 0;
+            ui_show_oom_screen();
+        }
+
         key = ll_vm_check_key();
         uint32_t press = key >> 16;
         uint32_t keyVal = key & 0xFFFF;
@@ -1226,16 +1394,16 @@ void UI_keyScanner(void *_) {
         cnt++;
         if (cnt % 45 == 0) {
             pageUpdate();
-
-            if (UIForceRefresh) {
-                mainw->refreshWindow();
-                drawPage(curPage);
-                UIForceRefresh = false;
-                
-                // ÔÚ½çÃæË¢ÐÂÊ±±£´æÅäÖÃ
-                config_save();
-            }
         }
+
+        if (UIForceRefresh) {
+            /* OP-009f: repaint before flushing so resume never pushes a blank frame */
+            mainw->refreshWindow();
+            drawPage(curPage);
+            UIForceRefresh = false;
+            config_save(); /* config is saved once per forced refresh */
+        }
+        uidisp->flush_dirty();
     }
 }
 

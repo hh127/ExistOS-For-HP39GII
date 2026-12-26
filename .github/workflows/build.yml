@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
 
 env:
   ACTIONS_ALLOW_UNSECURE_COMMANDS: true
@@ -17,11 +20,20 @@ jobs:
     - name: Initialize submodules
       run: |
         git submodule update --init
+    - name: Check source encoding and line endings
+      run: python3 Script/check_encoding.py
+    - name: Syntax-check verification harness
+      run: python3 -m py_compile verification/emugii_gate.py verification/emu03_visual.py
     - name: Install gcc-arm-none-eabi-10.3
       run: |
         wget -q "https://developer.arm.com/-/media/Files/downloads/gnu-rm/10.3-2021.10/gcc-arm-none-eabi-10.3-2021.10-x86_64-linux.tar.bz2"
         sudo tar -xf gcc-arm-none-eabi-10.3-2021.10-x86_64-linux.tar.bz2 -C /opt
         echo '/opt/gcc-arm-none-eabi-10.3-2021.10/bin' >> $GITHUB_PATH
+    - name: Assert pinned toolchain
+      run: |
+        arm-none-eabi-gcc -dumpfullversion
+        test "$(arm-none-eabi-gcc -dumpfullversion)" = "10.3.1"
+        test "$(arm-none-eabi-gcc -dumpmachine)" = "arm-none-eabi"
     - name: Install packages build sbtools required
       run: |
         sudo apt-get update
@@ -61,7 +73,10 @@ jobs:
       if: steps.mpy-cache.outputs.cache-hit != 'true'
       run: |
         cd Libs/src/micropython-master/ports/eoslib
-        make
+        # GCC 15 (ubuntu-26.04) warns about NUL-truncated register-name arrays
+        # in the vendored mpy-cross, which builds with -Werror. The warning is
+        # benign for this fixed-size table; keep it visible but not fatal.
+        make CFLAGS_EXTRA="-Wno-error=unterminated-string-initialization"
         cd ../../../../..
     - uses: actions/cache@v3
       id: khicas-cache
@@ -77,15 +92,33 @@ jobs:
         make clean
         make
         cd ../../..
+    - name: Set reproducible build environment
+      run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
     - name: CMake configure
       run: |
         echo "#pragma once" >  System/graphics/UI_build_stamp.h
-        echo "#define BUILD_STAMP \"Release build ${{ github.run_number }}\"" >> System/graphics/UI_build_stamp.h
+        echo "#define BUILD_STAMP \"Release build $(git rev-parse --short HEAD)\"" >> System/graphics/UI_build_stamp.h
         mkdir build
         cmake -S . -B build
     - name : CMake build
       run: |
-        cmake --build build
+        cmake --build build --parallel
+    - name: Reproducibility check
+      run: |
+        cmake -S . -B build-repro
+        cmake --build build-repro --parallel
+        # Firmware artifacts must be byte identical
+        for f in System/ExistOS.sys OSLoader/rom.bin; do
+          sha256sum "build/$f" "build-repro/$f"
+          cmp "build/$f" "build-repro/$f"
+        done
+        # SB packaging is recorded but not gated yet (sbtools host randomness)
+        sha256sum build/OSLoader/OSLoader.sb build-repro/OSLoader/OSLoader.sb
+    - name: Generate release SHA-256 manifest
+      run: |
+        cmake --build build --target release-manifest
+        cat build/release-manifest.sha256
+
     - name: Create GitHub release
       if: github.ref_name == 'main'
       uses: marvinpinto/action-automatic-releases@latest
@@ -98,6 +131,7 @@ jobs:
           build/System/ExistOS.sys
           build/OSLoader/OSLoader.sb
           build/System/sys_symtab.txt
+          build/release-manifest.sha256
     - name: Upload Build outputs
       if: github.ref_name != 'main'
       uses: actions/upload-artifact@v4
@@ -107,3 +141,4 @@ jobs:
           build/System/ExistOS.sys
           build/OSLoader/OSLoader.sb
           build/System/sys_symtab.txt
+          build/release-manifest.sha256

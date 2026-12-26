@@ -52,8 +52,8 @@ add_executable(sys.elf ${SYS_SRCS})
 set(LINKER_SCRIPT 
 ${CMAKE_SOURCE_DIR}/Script/sys_ld.script
 )
-set(LINKER_FLAGS "SHELL:-T${LINKER_SCRIPT} -Wl,--wrap=malloc -Wl,--wrap=free")
-#-Wl,--gc-sections  
+set(LINKER_FLAGS "SHELL:-T${LINKER_SCRIPT} -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/sys.map -Wl,--wrap=malloc -Wl,--wrap=free -Wl,--gc-sections")
+# OP-037: --gc-sections enabled in LINKER_FLAGS above (with -ffunction-sections/-fdata-sections)
 target_link_options(sys.elf PRIVATE ${LINKER_FLAGS}) 
 
  
@@ -67,16 +67,23 @@ target_compile_options(tjpgd PRIVATE -mtune=arm926ej-s -mcpu=arm926ej-s -mlittle
 target_compile_options(sys.elf PRIVATE -mtune=arm926ej-s -mcpu=arm926ej-s -mlittle-endian -mfloat-abi=soft -marm
 -Os -pipe 
 -DHP39
-#-ffunction-sections -fno-strict-aliasing -fomit-frame-pointer
+-ffunction-sections -fdata-sections
 #-fcommon -fno-strict-aliasing -fomit-frame-pointer
 #-fpermissive  -fdata-sections
-#-fno-exceptions 
+$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>
 ) 
+# OP-041: pin the source and execution charsets explicitly instead of relying on
+# toolchain defaults. Every firmware source is UTF-8 (gate: Script/check_encoding.py),
+# but the LCD font renderer indexes glyphs by GBK, so the execution charset stays
+# GBK: graphics/UI_Chinese.h literals must keep emitting GBK bytes. The pair must be
+# changed together (UTF-8 input without GBK output, or the reverse, garbles the UI).
+target_compile_options(sys.elf PRIVATE -finput-charset=UTF-8 -fexec-charset=GBK)
+
 
 #set_property(TARGET lvgl PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
 #set_property(TARGET gb PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
 
-target_link_libraries(sys.elf -lm -lc -lrdimon -lgcc -lstdc++ -nostartfiles
+target_link_libraries(sys.elf -lm -lc -lgcc -lstdc++ -nostartfiles
 tjpgd
 #gb 
 #emu48
@@ -91,8 +98,13 @@ ${CMAKE_SOURCE_DIR}/Libs/libgmp.libcpp
 khicas_lib
 )
 
-# build time in UTC ISO 8601
-FILE (WRITE ${CMAKE_BINARY_DIR}/timestamp.cmake "STRING(TIMESTAMP TIMEZ UTC)\n")
+# OP-038: build time in UTC ISO 8601. When SOURCE_DATE_EPOCH is defined the
+# stamp is pinned so repeated builds produce byte-identical binaries.
+FILE (WRITE ${CMAKE_BINARY_DIR}/timestamp.cmake "IF(DEFINED ENV{SOURCE_DATE_EPOCH})\n")
+FILE (APPEND ${CMAKE_BINARY_DIR}/timestamp.cmake "  SET(TIMEZ \"Reproducible build (SOURCE_DATE_EPOCH=\$ENV{SOURCE_DATE_EPOCH})\")\n")
+FILE (APPEND ${CMAKE_BINARY_DIR}/timestamp.cmake "ELSE()\n")
+FILE (APPEND ${CMAKE_BINARY_DIR}/timestamp.cmake "  STRING(TIMESTAMP TIMEZ UTC)\n")
+FILE (APPEND ${CMAKE_BINARY_DIR}/timestamp.cmake "ENDIF()\n")
 FILE (APPEND ${CMAKE_BINARY_DIR}/timestamp.cmake "FILE(WRITE timestamp.h \"#ifndef TIMESTAMP_H\\n\")\n")
 FILE (APPEND ${CMAKE_BINARY_DIR}/timestamp.cmake "FILE(APPEND timestamp.h \"#define TIMESTAMP_H\\n\\n\")\n")
 FILE (APPEND ${CMAKE_BINARY_DIR}/timestamp.cmake "FILE(APPEND timestamp.h \"#define _TIMEZ_ \\\"\${TIMEZ}\\\"\\n\\n\")\n")

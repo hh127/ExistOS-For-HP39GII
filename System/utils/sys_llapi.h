@@ -42,6 +42,8 @@ DECDEF_LLSWI(void,         ll_disp_put_area,      (uint8_t *vbuffer,
                                                    uint32_t x1, uint32_t y1)              ,LL_SWI_DISPLAY_FLUSH           );
 
 DECDEF_LLSWI(void,         ll_disp_set_indicator, (int indicateBit, int BatInt)           ,LL_SWI_DISPLAY_SET_INDICATION  );
+DECDEF_LLSWI(bool,         ll_disp_begin_suspend, (void)                                 ,LL_SWI_DISPLAY_BEGIN_SUSPEND  );
+DECDEF_LLSWI(void,         ll_disp_end_suspend,   (void)                                 ,LL_SWI_DISPLAY_END_SUSPEND    );
 
 DECDEF_LLSWI(uint32_t,     ll_serial_getch,       (void)                                  ,LL_SWI_SERIAL_GETCH            );
 DECDEF_LLSWI(uint32_t,     ll_serial_rx_count,    (void)                                  ,LL_SWI_SERIAL_RX_COUNT          );
@@ -54,9 +56,9 @@ DECDEF_LLSWI(int,          ll_flash_page_read,    (uint32_t start_page, uint32_t
                                                    uint8_t *buffer)                       ,LL_SWI_FLASH_PAGE_READ          );
 DECDEF_LLSWI(int,          ll_flash_page_write,   (uint32_t start_page, uint32_t pages,
                                                    uint8_t *buffer)                       ,LL_SWI_FLASH_PAGE_WRITE         );
-DECDEF_LLSWI(void,         ll_flash_page_trim,    (uint32_t page)                         ,LL_SWI_FLASH_PAGE_TRIM          );
+DECDEF_LLSWI(int,          ll_flash_page_trim,    (uint32_t page)                         ,LL_SWI_FLASH_PAGE_TRIM          );
 
-DECDEF_LLSWI(void,         ll_flash_sync,         (void)                                  ,LL_SWI_FLASH_SYNC               );
+DECDEF_LLSWI(int,          ll_flash_sync,         (void)                                  ,LL_SWI_FLASH_SYNC               );
 DECDEF_LLSWI(uint32_t,     ll_flash_get_pages,    (void)                                  ,LL_SWI_FLASH_PAGE_NUM           );
 DECDEF_LLSWI(uint32_t,     ll_flash_get_page_size,(void)                                  ,LL_SWI_FLASH_PAGE_SIZE_B        );
 

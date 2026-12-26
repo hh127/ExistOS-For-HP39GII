@@ -376,6 +376,9 @@ struct sb1_file_t *sb1_read_memory(void *_buf, size_t filesize, void *u,
     memset(file, 0, sizeof(struct sb1_file_t));
     struct sb1_header_t *header = (struct sb1_header_t *)buf;
 
+    if(filesize < sizeof(struct sb1_header_t))
+        fatal(SB1_FORMAT_ERROR, "File too small for SB1 header\n");
+
     if(memcmp(header->signature, "STMP", 4) != 0)
         fatal(SB1_FORMAT_ERROR, "Bad signature\n");
     if(header->image_size > filesize)
@@ -417,6 +420,8 @@ struct sb1_file_t *sb1_read_memory(void *_buf, size_t filesize, void *u,
     uint32_t userdata_size = 0;
     if(header->userdata_offset != 0)
     {
+        if(header->userdata_offset > header->image_size)
+            fatal(SB1_FORMAT_ERROR, "Bad userdata offset\n");
         userdata_size = header->image_size - header->userdata_offset;
         header->image_size -= userdata_size;
     }
@@ -501,8 +506,11 @@ struct sb1_file_t *sb1_read_memory(void *_buf, size_t filesize, void *u,
 
     printf(BLUE, "Commands\n");
     struct sb1_cmd_header_t *cmd = (void *)(header + 1);
+    uint8_t *img_end = (uint8_t *)header + header->image_size;
     while((void *)cmd < (void *)header + header->image_size)
     {
+        if((uint8_t *)(cmd + 1) > img_end)
+            fatal(SB1_FORMAT_ERROR, "Bad command offset\n");
         printf(GREEN, "  Command");
         printf(YELLOW, " %#x\n", cmd->cmd);
         printf(YELLOW, "    Size:");
@@ -542,6 +550,8 @@ struct sb1_file_t *sb1_read_memory(void *_buf, size_t filesize, void *u,
                 printf(RED, " %#x\n", inst.mode);
                 break;
             case SB1_INST_LOAD:
+                if((uint8_t *)(cmd + 1) + inst.size > img_end)
+                    fatal(SB1_FORMAT_ERROR, "Bad command data size\n");
                 inst.data = malloc(inst.size);
                 memcpy(inst.data, cmd + 1, inst.size);
                 inst.addr = cmd->addr;

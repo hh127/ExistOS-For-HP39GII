@@ -17,7 +17,18 @@ SET(BUILD_SHARED_LIBRARIES OFF)
 
 
 include_directories(./)
+include_directories(./include)
 
 add_subdirectory(System)
 add_subdirectory(OSLoader)
+
+# OP-029 option B: release SHA-256 manifest for the unsigned development image.
+# Not part of the default build: cmake --build build --target release-manifest
+add_custom_target(release-manifest
+    COMMAND ${CMAKE_COMMAND} -DBUILD_DIR=${CMAKE_BINARY_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/Script/gen_release_manifest.cmake
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    COMMENT "Generating release SHA-256 manifest (unsigned development image)"
+    VERBATIM)
+
 

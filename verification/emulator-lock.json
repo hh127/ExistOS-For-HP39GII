@@ -1,0 +1,47 @@
+{
+  "lock_version": 1,
+  "recorded_at": "2026-12-11",
+  "purpose": "Pin the external emulator assets used by the EMU-01/02/03 verification chain. Only the NAND fixture is a hard contract (size, page layout, magic); hashes are recorded for traceability.",
+  "emulator": {
+    "name": "EmuGII",
+    "location": "<EXISTOS_EMUGII_ROOT> (default D:/tools/existos-dev/EmuGII), external checkout - not part of this repository",
+    "commit": "c1d2400",
+    "qemu_submodule_commit": "29e39cbd",
+    "local_modifications": "src/hw/display/stmp3770_lcdif.c (+4 lines, display timing); full diff registered as verification/emugii-local-diff.patch",
+    "build_prereq": "C:/msys64/mingw64/bin must be on PATH at run time (glib/pixman DLLs)"
+  },
+  "qemu": {
+    "path": "<EXISTOS_EMUGII_ROOT>/build/qemu/build/qemu-system-arm.exe",
+    "version": "QEMU emulator version 10.1.5",
+    "bytes": 33521483,
+    "sha256": "a4e4ba255ef747ced1e3c452b625eb161e826b3f7abac9b1e61b3d1fa8cea25f"
+  },
+  "launcher": {
+    "path": "<EXISTOS_EMUGII_ROOT>/build/EmuGii/EmuGii.exe",
+    "bytes": 78585,
+    "sha256": "5e8fa88d8836b8949a88f9770ecff1c4b7155909c443e11e1c6f632c9c5925f8"
+  },
+  "fixture": {
+    "path": "<EXISTOS_EMUGII_ROOT>/tests/ExistOS/flash.initial.bin",
+    "bytes": 134217728,
+    "sha256": "f0d0917d2ef82c68b63d0be5f3beb75564426d71fdd693ef1b8e959d6bf3bada"
+  },
+  "nand": {
+    "page_size": 2048,
+    "system_page": 1984,
+    "system_offset": 4063232,
+    "pad_byte": "0xFF",
+    "magic": "EF E0 5A EF DE AF CD FE"
+  },
+  "expected_boot_markers": {
+    "Booting...": 2,
+    "System Booting...": 1,
+    "SYSTEM STATUS": 1,
+    "Virtual Memory Enable.": 1,
+    "System Panic": 0,
+    "MTD Waiting Timeout": 0,
+    "psense compare ERROR": 0,
+    "No System Installed": 0,
+    "Boot Interrupted": 0
+  }
+}

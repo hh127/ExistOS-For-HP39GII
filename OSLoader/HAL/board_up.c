@@ -14,42 +14,43 @@
 
 #include "../debug.h"
 
+/* OP-032: count panel wait timeouts (semantics: true = condition met, false = timeout). */
+volatile uint32_t g_lcd_wait_to_cnt = 0;
+
 bool driverWaitTrueF(bool (*f)(), TickType_t timeout)
 {
+    uint32_t start = portBoardGetTime_us();
     while(((*f)()) == false)
     {
-        //vTaskDelay(1);
-        portDelayus(1);
         if(timeout != portMAX_DELAY)
         {
-            if(timeout >= 1)
+            if((portBoardGetTime_us() - start) >= (uint32_t)timeout)
             {
-                timeout -= 1;
-            }else{
-                return true;
+                g_lcd_wait_to_cnt++;
+                return false;
             }
         }
+        portDelayus(1);
     }
-    return false;
+    return true;
 }
 
 bool driverWaitFalseF(bool (*f)(), TickType_t timeout)
 {
+    uint32_t start = portBoardGetTime_us();
     while(((*f)()) == true)
     {
-        //vTaskDelay(1);
-        portDelayus(1);
         if(timeout != portMAX_DELAY)
         {
-            if(timeout >= 1)
+            if((portBoardGetTime_us() - start) >= (uint32_t)timeout)
             {
-                timeout -= 1;
-            }else{
-                return true;
+                g_lcd_wait_to_cnt++;
+                return false;
             }
         }
+        portDelayus(1);
     }
-    return false;
+    return true;
 }
 
 void boardInit(void)

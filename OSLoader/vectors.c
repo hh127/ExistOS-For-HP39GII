@@ -1,4 +1,4 @@
-
+﻿
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "task.h"
@@ -23,6 +23,7 @@
 
 extern volatile void *pxCurrentTCB;
 extern volatile uint32_t ulCriticalNesting;
+extern volatile uint32_t g_llapi_drop_cnt; /* OP-005a: slow-SWI queue drops */
 uint32_t
     __attribute__((naked))
     _get_sp() {
@@ -49,7 +50,8 @@ unsigned int faultAddress;
 volatile unsigned int insAddress;
 unsigned int FSR;
 volatile uint32_t swapping = 0;
-extern bool g_vm_in_pagefault;
+extern volatile uint32_t g_pagefault_pending;
+extern volatile uint32_t g_pagefault_drop_cnt;
 extern TaskHandle_t upSystem;
 extern uint32_t savedBy;
 
@@ -195,6 +197,17 @@ void volatile arm_do_swi(uint32_t SWINum, uint32_t *pRegFram) {
     case 0xAC:
     case 0:
     case 0xEE:
+#if OP034_ENABLE
+        /* OP-034: ll_enable_irq() only toggles one loader-side flag. Run it here instead of
+           queueing it to LLAPI Svc, which suspends and resumes the guest task and forces a
+           scheduler pass for a single store. This executes in the SWI exception with host
+           interrupts masked, so it is atomic against tickTimer()/LLIRQ_task() and takes
+           effect before the guest resumes. Other slow SWIs keep the queued path. */
+        if (SWINum == LL_SWI_ENABLE_IRQ) {
+            LLAPI_SetVMIRQEnable(pRegFram[0 + 2]);
+            break;
+        }
+#endif
         // vm_in_exception = true;
         currentCall.task = xTaskGetCurrentTaskHandle();
         currentCall.SWINum = SWINum;
@@ -204,7 +217,11 @@ void volatile arm_do_swi(uint32_t SWINum, uint32_t *pRegFram) {
         currentCall.para3 = pRegFram[3 + 2];
         currentCall.sp = pRegFram[13 + 2];
         currentCall.pRet = &pRegFram[0 + 2];
-        xQueueSendFromISR(LLAPI_Queue, &currentCall, &SwitchContext);
+        if (xQueueSendFromISR(LLAPI_Queue, &currentCall, &SwitchContext) != pdTRUE) {
+            /* OP-005a: queue full -> call is lost; record it and report failure to the guest. */
+            g_llapi_drop_cnt++;
+            *currentCall.pRet = (uint32_t)-1;
+        }
     default:
         vTaskSwitchContext();
         break;
@@ -235,7 +252,7 @@ void volatile arm_vector_irq() {
     portRESTORE_CONTEXT();
 }
 
-void VM_Unconscious(TaskHandle_t task, char *res, uint32_t address);
+void VM_Unconscious(TaskHandle_t task, const char *res, uint32_t address);
 
 void volatile arm_vector_und() __attribute__((naked));
 void volatile arm_vector_und() {
@@ -291,9 +308,14 @@ void volatile arm_do_dab(uint32_t *context) {
 
     FAULT_INFO("TASK [%s] DAB. AT:%08x access %08x, FSR:%08x\n", pcTaskGetName(NULL), context[15 + 2], faultAddress, FSR);
 
-    BaseType_t SwitchContext;
-    g_vm_in_pagefault = true;
-    xQueueSendFromISR(PageFaultQueue, &FaultInfo, &SwitchContext);
+    BaseType_t SwitchContext = pdFALSE;
+    /* P2-5: pending counts the faults that are queued or in service. */
+    g_pagefault_pending++;
+    if (xQueueSendFromISR(PageFaultQueue, &FaultInfo, &SwitchContext) != pdTRUE) {
+        /* OP-006: a dropped fault must never leave the virtual IRQ path waiting forever. */
+        g_pagefault_drop_cnt++;
+        g_pagefault_pending--;
+    }
 
     if (SwitchContext) {
         vTaskSwitchContext();
@@ -322,12 +344,17 @@ void volatile arm_do_pab(uint32_t *context) {
     // printf("TASK [%s] PAB. AT:%08x\n", pcTaskGetName(NULL),context[15 + 2] - 4);
     // printf("TASK [%s] PAB. AT:%08x access %08x, FSR:%08x\n", pcTaskGetName(NULL), DAB_REGS_Frame[16], faultAddress, FSR);
 
-    BaseType_t SwitchContext;
+    BaseType_t SwitchContext = pdFALSE;
     // printf("\n");
     // printf("TASK [%s] PAB Sent\n", pcTaskGetName(NULL) );
     // vTaskSuspend(FaultInfo.FaultTask);
-    g_vm_in_pagefault = true;
-    xQueueSendFromISR(PageFaultQueue, &FaultInfo, &SwitchContext);
+    /* P2-5: pending counts the faults that are queued or in service. */
+    g_pagefault_pending++;
+    if (xQueueSendFromISR(PageFaultQueue, &FaultInfo, &SwitchContext) != pdTRUE) {
+        /* OP-006: a dropped fault must never leave the virtual IRQ path waiting forever. */
+        g_pagefault_drop_cnt++;
+        g_pagefault_pending--;
+    }
     if (SwitchContext) {
         vTaskSwitchContext();
     }

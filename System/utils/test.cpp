@@ -289,6 +289,9 @@ extern bool khicasRunning;
 		
 		khicasRunning = true;
 
+        /* OP-009e: drop SHIFT/RSHIFT latches left over by a previous session */
+        vGL_keyStateReset();
+
         if(vGL_Initialize())
         {
 			khicasRunning=false;

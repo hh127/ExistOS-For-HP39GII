@@ -1,6 +1,9 @@
 #ifndef __SYSCONF_H__
 #define __SYSCONF_H__
 
+/* OP-026: memory map constants live in include/MemLayout.h (shared with the loader). */
+#include "MemLayout.h"
+
 #define INDICATE_LEFT      (1 << 0)
 #define INDICATE_RIGHT     (1 << 1)
 #define INDICATE_A__Z      (1 << 2)
@@ -13,36 +16,30 @@
 #define FS_LITTLEFS     1
 #define FS_TYPE         FS_FATFS
 
-#define RAM_BASE            (0x02000000)
-#define BASIC_RAM_SIZE      (160 * 1024)
-#define BASIC_HEAP_END      (RAM_BASE + BASIC_RAM_SIZE)
+/* OP-026: all three sizes below come from include/MemLayout.h.
+   - RAM_BASE:       virtual base of the guest paged RAM window
+   - BASIC_RAM_SIZE: conservative heap watermark used by _sbrk and by the
+                     graphics emergency frame buffer (historically fixed)
+   - BASIC_HEAP_END: end of that watermark, NOT the heap limit; the heap may
+                     grow up to GUEST_RAM_LOGICAL_END (276 KiB, ZRAM-backed) */
+#define RAM_BASE            (GUEST_RAM_BASE)
+#define BASIC_RAM_SIZE      (GUEST_RAM_BASIC_SIZE)
+#define BASIC_HEAP_END      (GUEST_RAM_BASIC_END)
+
+#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
+_Static_assert(GUEST_RAM_STATIC_END <= GUEST_RAM_LOGICAL_END, "OP-026: static VM RAM window exceeds logical RAM");
+_Static_assert(GUEST_RAM_BASIC_END <= GUEST_RAM_LOGICAL_END, "OP-026: basic heap watermark exceeds logical RAM");
+_Static_assert((GUEST_RAM_LOGICAL_PAGES * GUEST_RAM_PAGE_SIZE) == GUEST_RAM_LOGICAL_SIZE, "OP-026: logical RAM size mismatch");
+#endif
 
 
-/*
-malloc() priority:
-   high:  Basic Memory   (~400 KB)
-   low:   Swap Memory    (2~3MB, default disable)
 
-======================
-|    Swap Memory     | 
-|  (Swap with flash) |
-|      (2 MB)        | (default disable)
-|                    | 
-|---BASIC RAM END----|
-|    Extern HEAP     | 
-|      ~240KB        | (Enable memory compression and assuming the compression ratio of 0.3 ~ 0.4)
-|                    |  
-|   Basic HEAP       | (KhiCAS and other app stack default allocated from here)
-|    (~160 K)        | 
-|--------------------|
-|  .sys_stack        |
-|  .bss .data ...    |  
-=======RAM_BASE======= (0x02000000)
-   
-*/
-
-
-#define KhiCAS_STACK_SIZE   (24 * 1024)         //(Store in HEAP by malloc();)
+/* OP-036: the unit is StackType_t words (4 B on the ARM926 target), NOT bytes:
+ * xTaskCreate(khicasTask, "KhiCAS", KhiCAS_STACK_SIZE, ...) commits
+ * 24 * 1024 * 4 = 98,304 B (~96 KiB) of heap through pvPortMalloc().  Kept at
+ * 24K words until a trustworthy stack high-water mark is measured
+ * (configCHECK_FOR_STACK_OVERFLOW == 0 today, so nothing checks it). */
+#define KhiCAS_STACK_SIZE   (24 * 1024)         /* StackType_t words, not bytes */
 
 
 #endif

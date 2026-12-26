@@ -1,6 +1,8 @@
 #include "CrashLog.h"
 #include "SystemFs.h"
 #include "debug.h"
+
+#include "SysConf.h"   /* OP-019: RAM_BASE / GUEST_RAM_LOGICAL_SIZE for the fault SP check */
 #include <stdio.h>
 #include <string.h>
 #include <stdarg.h>
@@ -23,6 +25,16 @@ static crash_log_t crash_logs[CRASH_LOG_MAX_COUNT];
 static int crash_log_count = 0;
 static bool crash_log_initialized = false;
 
+/* OP-019: set once crash_handler() runs.  A fault context must not touch the
+   filesystem: FF_FS_REENTRANT makes every volume operation take a
+   non-recursive mutex with a 3000 tick timeout (ffsystem.c), so a fault that
+   happened while holding it would self-deadlock from the same task. */
+static volatile bool crash_log_in_fault = false;
+static volatile int crash_handler_active = 0;
+
+/* Loader-reported usable guest RAM, owned by System/core/main.c. */
+extern uint32_t OnChipMemorySize;
+
 // 获取当前时间戳
 static uint32_t get_timestamp(void) {
     // 这里应该从RTC获取实际时间，暂时使用系统运行时间
@@ -33,6 +45,15 @@ static uint32_t get_timestamp(void) {
 // 初始化崩溃日志系统
 void crash_log_init(void) {
     if (crash_log_initialized) {
+        return;
+    }
+
+    /* OP-018: SystemFs owns the mount.  A volume that is not mounted cannot
+       hold /crash; stay uninitialized so a later call retries instead of
+       claiming the log system works (the old code set the flag anyway and
+       silently dropped every crash log for the rest of the boot). */
+    if (!SystemFSIsReady()) {
+        printf("Crash log system not ready: filesystem is not mounted\n");
         return;
     }
     
@@ -46,6 +67,7 @@ void crash_log_init(void) {
     res = f_mkdir(CRASH_LOG_DIR);
     if (res != FR_OK && res != FR_EXIST) {
         printf("Failed to create crash directory: %d\n", res);
+        return;
     }
 #else
     // LittleFS 目录创建
@@ -53,6 +75,7 @@ void crash_log_init(void) {
     int err = lfs_mkdir(lfs, CRASH_LOG_DIR);
     if (err != LFS_ERR_OK && err != LFS_ERR_EXIST) {
         printf("Failed to create crash directory: %d\n", err);
+        return;
     }
 #endif
     
@@ -60,30 +83,49 @@ void crash_log_init(void) {
     printf("Crash log system initialized\n");
 }
 
-// 获取当前栈跟踪
-uint32_t crash_log_get_stack_trace(uint8_t* buffer, uint32_t buffer_size) {
-    if (!buffer || buffer_size == 0) {
+// OP-019: copy the stack around an explicitly supplied stack pointer.
+// A fault can carry SP=0, a stale value or a pointer past the logical RAM
+// window; memcpy() from such an address would fault a second time and lose
+// the report.  Return 0 instead of copying when the address is not inside
+// the guest RAM window, and clamp the length to the end of that window.
+uint32_t crash_log_capture_stack(uint8_t* buffer, uint32_t buffer_size, uint32_t sp) {
+    if (!buffer || buffer_size == 0 || sp == 0) {
         return 0;
     }
-    
-    // 获取当前栈指针
+    if (buffer_size > 256) {
+        buffer_size = 256;
+    }
+    if (sp < (uint32_t)RAM_BASE) {
+        return 0;
+    }
+    uint32_t ram_limit = OnChipMemorySize;
+    if (ram_limit == 0 || ram_limit > (uint32_t)GUEST_RAM_LOGICAL_SIZE) {
+        ram_limit = (uint32_t)GUEST_RAM_LOGICAL_SIZE;
+    }
+    uint32_t offset = sp - (uint32_t)RAM_BASE;
+    if (offset >= ram_limit) {
+        return 0;
+    }
+    if (buffer_size > ram_limit - offset) {
+        buffer_size = ram_limit - offset;
+    }
+    memcpy(buffer, (const void*)(uintptr_t)sp, buffer_size);
+    return buffer_size;
+}
+
+// 获取当前栈跟踪（正常上下文：采样当前 SP；故障路径请用 crash_log_capture_stack）
+uint32_t crash_log_get_stack_trace(uint8_t* buffer, uint32_t buffer_size) {
     uint32_t sp;
     __asm volatile ("mov %0, sp" : "=r" (sp));
-    
-    // 复制栈数据
-    uint32_t stack_size = buffer_size;
-    if (stack_size > 256) {
-        stack_size = 256;
-    }
-    
-    memcpy(buffer, (void*)sp, stack_size);
-    return stack_size;
+    return crash_log_capture_stack(buffer, buffer_size, sp);
 }
 
 // 记录崩溃日志
 void crash_log_save(crash_type_t type, const char* file, int line, const char* description, 
                    uint32_t pc, uint32_t lr, uint32_t sp, uint32_t psr, const char* task_name) {
-    if (!crash_log_initialized) {
+    /* OP-019: crash_log_init() calls f_mkdir(); do not enter the filesystem
+       when this runs from a fault context. */
+    if (!crash_log_initialized && !crash_log_in_fault) {
         crash_log_init();
     }
     
@@ -123,15 +165,24 @@ void crash_log_save(crash_type_t type, const char* file, int line, const char* d
         log->task_name[sizeof(log->task_name) - 1] = '\0';
     }
     
-    // 获取栈跟踪
-    log->stack_trace_size = crash_log_get_stack_trace(log->stack_trace, sizeof(log->stack_trace));
+    /* OP-019: sample the stack at the SP the caller captured (faulting frame)
+       and validate it against the RAM window before the memcpy(). */
+    log->stack_trace_size = crash_log_capture_stack(log->stack_trace, sizeof(log->stack_trace), sp);
     
-    // 创建崩溃日志文件
-    crash_log_create_file(log);
+    bool persisted = false;
+    /* OP-019: in a fault context stay out of the filesystem entirely: RAM ring
+       plus the serial dump is the evidence; touching the volume could deadlock
+       on a lock held by the faulting task or corrupt it mid-write. */
+    if (crash_log_in_fault) {
+        printf("Crash log kept in RAM (fault context; filesystem not touched)\n");
+    } else {
+        persisted = crash_log_create_file(log);
+    }
     
     crash_log_count++;
     
-    printf("Crash log saved: %s\n", description);
+    printf("Crash log saved: %s (%s)\n", description ? description : "(no description)",
+           persisted ? "persisted" : "RAM only");
 }
 
 // 创建崩溃日志文件
@@ -154,7 +205,8 @@ bool crash_log_create_file(const crash_log_t* log) {
     
     // 写入崩溃日志内容
     char buffer[512];
-    UINT bytes_written;
+    UINT bytes_written = 0;
+    UINT expected = 0;
     
     // 写入头部信息
     snprintf(buffer, sizeof(buffer), 
@@ -173,11 +225,25 @@ bool crash_log_create_file(const crash_log_t* log) {
              log->timestamp, log->type, log->pc, log->lr, log->sp, log->psr,
              log->task_name, log->file, log->line, log->description, log->stack_trace_size);
     
-    f_write(&file, buffer, strlen(buffer), &bytes_written);
+    /* OP-019: the old code ignored both the result and the byte count; a short
+       write means a full volume or a vanished card. */
+    expected = (UINT)strlen(buffer);
+    res = f_write(&file, buffer, expected, &bytes_written);
+    if (res != FR_OK || bytes_written != expected) {
+        printf("Failed to write crash log header: %s, error: %d, %u/%u bytes\n",
+               filename, res, (unsigned)bytes_written, (unsigned)expected);
+        f_close(&file);
+        return false;
+    }
     
     // 写入栈跟踪数据（十六进制格式）
     if (log->stack_trace_size > 0) {
-        f_write(&file, "Stack Trace:\n", 13, &bytes_written);
+        res = f_write(&file, "Stack Trace:\n", 13, &bytes_written);
+        if (res != FR_OK || bytes_written != 13) {
+            printf("Failed to write stack trace header: %s, error: %d\n", filename, res);
+            f_close(&file);
+            return false;
+        }
         
         for (uint32_t i = 0; i < log->stack_trace_size; i += 16) {
             int line_len = snprintf(buffer, sizeof(buffer), "%08lX: ", (uint32_t)(log->sp + i));
@@ -188,11 +254,31 @@ bool crash_log_create_file(const crash_log_t* log) {
             }
             
             line_len += snprintf(buffer + line_len, sizeof(buffer) - line_len, "\n");
-            f_write(&file, buffer, line_len, &bytes_written);
+            expected = (UINT)line_len;
+            res = f_write(&file, buffer, expected, &bytes_written);
+            if (res != FR_OK || bytes_written != expected) {
+                printf("Failed to write stack trace line: %s, error: %d, %u/%u bytes\n",
+                       filename, res, (unsigned)bytes_written, (unsigned)expected);
+                f_close(&file);
+                return false;
+            }
         }
     }
     
-    f_close(&file);
+    /* OP-019: f_close() alone does not guarantee the data reached the medium;
+       sync first and only then claim success. */
+    res = f_sync(&file);
+    if (res != FR_OK) {
+        printf("Failed to sync crash log file: %s, error: %d\n", filename, res);
+        f_close(&file);
+        return false;
+    }
+
+    res = f_close(&file);
+    if (res != FR_OK) {
+        printf("Failed to close crash log file: %s, error: %d\n", filename, res);
+        return false;
+    }
 #else
     lfs_t* lfs = (lfs_t*)GetFsObj();
     lfs_file_t file;
@@ -205,6 +291,8 @@ bool crash_log_create_file(const crash_log_t* log) {
     
     // 写入崩溃日志内容
     char buffer[512];
+    lfs_ssize_t written = 0;
+    lfs_ssize_t expected = 0;
     
     // 写入头部信息
     snprintf(buffer, sizeof(buffer), 
@@ -223,11 +311,22 @@ bool crash_log_create_file(const crash_log_t* log) {
              log->timestamp, log->type, log->pc, log->lr, log->sp, log->psr,
              log->task_name, log->file, log->line, log->description, log->stack_trace_size);
     
-    lfs_file_write(lfs, &file, buffer, strlen(buffer));
+    expected = (lfs_ssize_t)strlen(buffer);
+    written = lfs_file_write(lfs, &file, buffer, (lfs_size_t)expected);
+    if (written != expected) {
+        printf("Failed to write crash log header: %s, error: %d\n", filename, (int)written);
+        lfs_file_close(lfs, &file);
+        return false;
+    }
     
     // 写入栈跟踪数据（十六进制格式）
     if (log->stack_trace_size > 0) {
-        lfs_file_write(lfs, &file, "Stack Trace:\n", 13);
+        written = lfs_file_write(lfs, &file, "Stack Trace:\n", 13);
+        if (written != 13) {
+            printf("Failed to write stack trace header: %s, error: %d\n", filename, (int)written);
+            lfs_file_close(lfs, &file);
+            return false;
+        }
         
         for (uint32_t i = 0; i < log->stack_trace_size; i += 16) {
             int line_len = snprintf(buffer, sizeof(buffer), "%08lX: ", (uint32_t)(log->sp + i));
@@ -238,11 +337,30 @@ bool crash_log_create_file(const crash_log_t* log) {
             }
             
             line_len += snprintf(buffer + line_len, sizeof(buffer) - line_len, "\n");
-            lfs_file_write(lfs, &file, buffer, line_len);
+            expected = (lfs_ssize_t)line_len;
+            written = lfs_file_write(lfs, &file, buffer, (lfs_size_t)expected);
+            if (written != expected) {
+                printf("Failed to write stack trace line: %s, error: %d\n", filename, (int)written);
+                lfs_file_close(lfs, &file);
+                return false;
+            }
         }
     }
     
-    lfs_file_close(lfs, &file);
+    /* OP-019: littlefs needs an explicit sync as well (this branch is currently
+       unused because SysConf.h selects FS_FATFS, kept in shape for parity). */
+    err = lfs_file_sync(lfs, &file);
+    if (err != LFS_ERR_OK) {
+        printf("Failed to sync crash log file: %s, error: %d\n", filename, err);
+        lfs_file_close(lfs, &file);
+        return false;
+    }
+
+    err = lfs_file_close(lfs, &file);
+    if (err != LFS_ERR_OK) {
+        printf("Failed to close crash log file: %s, error: %d\n", filename, err);
+        return false;
+    }
 #endif
     
     printf("Crash log file created: %s\n", filename);
@@ -315,6 +433,19 @@ void crash_log_clear_all(void) {
 
 // 系统崩溃处理函数
 void crash_handler(crash_type_t type, const char* file, int line, const char* description, ...) {
+    /* OP-019: a second fault inside the handler (e.g. printf while the heap is
+       already corrupted) must not recurse; park the CPU instead. */
+    if (crash_handler_active) {
+        while (1) {
+            ;
+        }
+    }
+    crash_handler_active = 1;
+
+    /* OP-019: from here on the filesystem is off-limits; the RAM entry plus the
+       serial dump below are the evidence (see crash_log_in_fault). */
+    crash_log_in_fault = true;
+
     // 获取当前寄存器值
     uint32_t pc, lr, sp, psr;
     
@@ -348,7 +479,7 @@ void crash_handler(crash_type_t type, const char* file, int line, const char* de
         formatted_desc[0] = '\0';
     }
     
-    // 保存崩溃日志
+    // 保存崩溃日志（故障上下文：只写 RAM，不碰文件系统）
     crash_log_save(type, file, line, formatted_desc, pc, lr, sp, psr, task_name);
     
     // 打印崩溃信息

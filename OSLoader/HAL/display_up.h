@@ -12,6 +12,11 @@
 #include <stdio.h>
 #include <string.h>
 
+/* OP-014: logical panel bounds; single source shared by the display driver and
+ * the guest-facing flush gate in llapi.c. */
+#define DISP_PANEL_MAX_X   (255u)
+#define DISP_PANEL_MAX_Y   (128u)
+
 #define INDICATE_LEFT      (1 << 0)
 #define INDICATE_RIGHT     (1 << 1)
 #define INDICATE_A__Z      (1 << 2)
@@ -32,8 +37,17 @@ void portDispSetContrast(uint8_t contrast);
 bool DisplayOperatesFin();
 void DisplayPrepareBatchIn(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1);
 void DisplayBatchIn(uint8_t *dat, uint32_t len);
-void DisplayReadArea(uint32_t x_start, uint32_t y_start, uint32_t x_end, uint32_t y_end, uint8_t *buf, bool *fin);
-void DisplayFlushArea(uint32_t x_start, uint32_t y_start, uint32_t x_end, uint32_t y_end, uint8_t *buf, bool block);
+bool DisplayReadArea(uint32_t x_start, uint32_t y_start, uint32_t x_end, uint32_t y_end, uint8_t *buf, bool block);
+bool DisplayFlushArea(uint32_t x_start, uint32_t y_start, uint32_t x_end, uint32_t y_end, uint8_t *buf, bool block);
+bool DisplayBeginSuspend(uint32_t timeout_ms);
+void DisplayEndSuspend(void);
+extern volatile uint32_t g_disp_drop_cnt;
+extern volatile uint32_t g_disp_wait_to_cnt;
+extern volatile uint32_t g_disp_max_pending;
+extern volatile uint32_t g_disp_abandon_cnt; /* OP-009h(R4) */
+extern volatile uint32_t g_flush_swi_cnt;
+extern volatile uint32_t g_flush_bytes;
+extern volatile uint32_t g_flush_rect_max;
 void DisplayPutChar(uint32_t x, uint32_t y, char c, uint8_t fg, uint8_t bg, uint8_t fontSize);
 bool DisplayPutStr(uint32_t x, uint32_t y, char *s, uint8_t fg, uint8_t bg, uint8_t fontSize);
 void DisplayBox(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint8_t c);

@@ -42,6 +42,9 @@
 
 
 #define LL_SWI_PWR_POWEROFF            (LL_SWI_BASE + 40)
+/* OP-042: RESET/HIBERNATE keep their configured numbers for ABI compatibility
+   but have no host implementation; llapi.c resolves them explicitly instead of
+   bouncing an unknown SVC back to the guest. */
 #define LL_SWI_PWR_RESET               (LL_SWI_BASE + 41)
 #define LL_SWI_PWR_HIBERNATE           (LL_SWI_BASE + 42)
 #define LL_FAST_SWI_PWR_VOLTAGE        (LL_FAST_SWI_BASE + 43)
@@ -86,6 +89,9 @@
 #define LL_FAST_SWI_MEM_COMPRATE             (LL_FAST_SWI_BASE + 101)
 #define LL_FAST_SWI_MEM_ENABLE_SWAP          (LL_FAST_SWI_BASE + 102)
 #define LL_FAST_SWI_MEM_SWAP_SIZE            (LL_FAST_SWI_BASE + 103)
+
+#define LL_SWI_DISPLAY_BEGIN_SUSPEND         (LL_SWI_BASE + 104)
+#define LL_SWI_DISPLAY_END_SUSPEND           (LL_SWI_BASE + 105)
 
 
 

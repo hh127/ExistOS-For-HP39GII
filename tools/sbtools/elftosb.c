@@ -453,9 +453,17 @@ int main(int argc, char **argv)
         memcpy(sb_file->crypto_iv, crypto_iv.u.key, 16);
     }
 
-    sb_write_file(sb_file, output_filename, 0, generic_std_printf);
+    enum sb_error_t sb_rc =
+        sb_write_file(sb_file, output_filename, 0, generic_std_printf);
     sb_free(sb_file);
     clear_keys();
+
+    if(sb_rc != SB_SUCCESS)
+    {
+        printf("Error: failed to write SB image '%s' (err %d)\n",
+            output_filename, (int)sb_rc);
+        return 1;
+    }
 
     return 0;
 }

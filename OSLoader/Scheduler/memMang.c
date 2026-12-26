@@ -55,6 +55,12 @@ task.h is included from an application file. */
 
 /*-----------------------------------------------------------*/
 
+#if OP039_ENABLE
+/* OP-039: lowest free-heap value observed right after any allocation. */
+extern size_t xPortGetFreeHeapSize( void );
+volatile uint32_t g_heap_free_min = 0xFFFFFFFFu;
+#endif
+
 void *pvPortMalloc( size_t xWantedSize )
 {
 void *pvReturn;
@@ -63,6 +69,16 @@ void *pvReturn;
 	{
 		pvReturn = malloc( xWantedSize );
 		traceMALLOC( pvReturn, xWantedSize );
+#if OP039_ENABLE
+		if( pvReturn != NULL )
+		{
+			size_t free_bytes = xPortGetFreeHeapSize();
+			if( free_bytes < g_heap_free_min )
+			{
+				g_heap_free_min = ( uint32_t ) free_bytes;
+			}
+		}
+#endif
 	}
 	( void ) xTaskResumeAll();
 

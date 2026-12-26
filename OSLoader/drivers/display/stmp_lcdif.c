@@ -184,6 +184,16 @@ static void LCDIF_DMAChainsInit() {
     chains_emitIRQ.DMA_XferBytes = 0000;
 }
 
+/* OP-015: panel waits remain best-effort, but timeouts are now surfaced through the
+ * existing g_lcd_wait_to_cnt counter (printed as LCDWaitTO in the display stats)
+ * instead of being lost. The transfer itself still proceeds after a timeout: the
+ * previous code did so as well, and the emulator virtual timing reports timeouts on
+ * every panel access (baseline LCDWaitTO > 5000), so aborting the transfer here
+ * would stop all panel output. */
+static void LCDIF_WaitTrue(bool (*f)(), TickType_t timeout) {
+    (void)driverWaitTrueF(f, timeout);
+}
+
 static void LCDIF_WriteCMD(uint8_t *dat, uint32_t len) {
 
     // while((portBoardGetTime_us() - lastOpaTime) < defaultTiming.minOpaTime_us)
@@ -195,8 +205,8 @@ static void LCDIF_WriteCMD(uint8_t *dat, uint32_t len) {
 
     // while(!opaFinish);
 
-    driverWaitTrueF(LCDIF_checkSendFinish, 1000);
-    driverWaitTrueF(LCDIF_checkDMAFin, 1000);
+    LCDIF_WaitTrue(LCDIF_checkSendFinish, 1000);
+    LCDIF_WaitTrue(LCDIF_checkDMAFin, 1000);
 
     // while ((HW_APBH_CHn_SEMA(0).B.INCREMENT_SEMA))
     //     ;
@@ -213,8 +223,8 @@ static void LCDIF_WriteCMD(uint8_t *dat, uint32_t len) {
     BF_WRn(APBH_CHn_NXTCMDAR, 0, CMD_ADDR, (reg32_t)&chains_wr);
     BW_APBH_CHn_SEMA_INCREMENT_SEMA(0, 1);
 
-    driverWaitTrueF(LCDIF_checkDMAFin, 1000);
-    driverWaitTrueF(LCDIF_checkSendFinish, 1000);
+    LCDIF_WaitTrue(LCDIF_checkDMAFin, 1000);
+    LCDIF_WaitTrue(LCDIF_checkSendFinish, 1000);
 
     // INFO("wcs\n");
     // portDelayus(20);
@@ -232,8 +242,8 @@ static void LCDIF_WriteDAT(uint8_t *dat, uint32_t len) {
 
     // while(BF_RD(LCDIF_STAT, TXFIFO_EMPTY) == false);
     // while(!opaFinish);
-    driverWaitTrueF(LCDIF_checkSendFinish, 1000);
-    driverWaitTrueF(LCDIF_checkDMAFin, 1000);
+    LCDIF_WaitTrue(LCDIF_checkSendFinish, 1000);
+    LCDIF_WaitTrue(LCDIF_checkDMAFin, 1000);
     // while ((HW_APBH_CHn_SEMA(0).B.INCREMENT_SEMA))
     //    ;
 
@@ -248,8 +258,8 @@ static void LCDIF_WriteDAT(uint8_t *dat, uint32_t len) {
     BF_WRn(APBH_CHn_NXTCMDAR, 0, CMD_ADDR, (reg32_t)&chains_wr);
     BW_APBH_CHn_SEMA_INCREMENT_SEMA(0, 1);
 
-    driverWaitTrueF(LCDIF_checkDMAFin, 1000);
-    driverWaitTrueF(LCDIF_checkSendFinish, 1000);
+    LCDIF_WaitTrue(LCDIF_checkDMAFin, 1000);
+    LCDIF_WaitTrue(LCDIF_checkSendFinish, 1000);
 
     // INFO("wds\n");
     // portDelayus(20);
@@ -267,8 +277,8 @@ static void LCDIF_ReadDAT(uint8_t *dat, uint32_t len) {
 
     // while(!opaFinish);
 
-    driverWaitTrueF(LCDIF_checkReceiveFinish, 1000);
-    driverWaitTrueF(LCDIF_checkDMAFin, 1000);
+    LCDIF_WaitTrue(LCDIF_checkReceiveFinish, 1000);
+    LCDIF_WaitTrue(LCDIF_checkDMAFin, 1000);
     // while ((HW_APBH_CHn_SEMA(0).B.INCREMENT_SEMA))
     //     ;
 
@@ -288,8 +298,8 @@ static void LCDIF_ReadDAT(uint8_t *dat, uint32_t len) {
 
     // while(!LCDIF_checkReceiveFinish());
 
-    driverWaitTrueF(LCDIF_checkReceiveFinish, 10000);
-    driverWaitTrueF(LCDIF_checkDMAFin, 10000);
+    LCDIF_WaitTrue(LCDIF_checkReceiveFinish, 10000);
+    LCDIF_WaitTrue(LCDIF_checkDMAFin, 10000);
 
     // portDelayus(500);
 
@@ -327,9 +337,11 @@ static void LCDIF_ReadDAT(uint8_t *dat, uint32_t len) {
 
 void portDISP_ISR() {
     if (!BF_RD(APBH_CTRL1, CH0_CMDCMPLT_IRQ)) {
-        INFO("LCDIF ERR IRQ, Overflow:%d, Underflow:%d\n",
-             BF_RD(LCDIF_CTRL1, OVERFLOW_IRQ),
-             BF_RD(LCDIF_CTRL1, UNDERFLOW_IRQ));
+        /* OP-024: deferred logging; printf() busy-waits on the UART and
+           newlib stdio is not re-entrant, so it must not run in IRQ context. */
+        dbg_isr_log(DBG_EVT_LCDIF_ERR,
+                    BF_RD(LCDIF_CTRL1, OVERFLOW_IRQ),
+                    BF_RD(LCDIF_CTRL1, UNDERFLOW_IRQ));
         BF_CLR(LCDIF_CTRL1, OVERFLOW_IRQ);
         BF_CLR(LCDIF_CTRL1, UNDERFLOW_IRQ);
     }
@@ -392,53 +404,57 @@ void portDispSetIndicate(int indicateBit, int batteryBit) {
     LCDIF_CMD8(0x2B);
     LCDIF_DAT32(BigEnd16(sy) | BigEnd16(ey) << 16);
 
-    LCDIF_CMD8(0x2C);
-
     for (int y = sy; y < ey; y++) {
+        uint8_t rowbuf[86];
         for (int x = sx; x < ex; x++) {
+            uint8_t v;
 
             switch (x) {
             case 84: // Battery Box
-                LCDIF_DAT8(0);
+                v = 0;
                 break;
             case 76: // Battery 1st Indication
-                LCDIF_DAT8((setBat >> 0) & 1 ? 0 : 0xFF);
+                v = (setBat >> 0) & 1 ? 0 : 0xFF;
                 break;
             case 75: // Battery 3rd Indication
-                LCDIF_DAT8((setBat >> 2) & 1 ? 0 : 0xFF);
+                v = (setBat >> 2) & 1 ? 0 : 0xFF;
                 break;
             case 77: // Battery 2rd Indication
-                LCDIF_DAT8((setBat >> 1) & 1 ? 0 : 0xFF);
+                v = (setBat >> 1) & 1 ? 0 : 0xFF;
                 break;
             case 78: // Battery 4th Indication
-                LCDIF_DAT8((setBat >> 3) & 1 ? 0 : 0xFF);
+                v = (setBat >> 3) & 1 ? 0 : 0xFF;
                 break;
             case 10: // A..Z
-                LCDIF_DAT8((setbit >> 2) & 1 ? 0 : 0xFF);
+                v = (setbit >> 2) & 1 ? 0 : 0xFF;
                 break;
             case 28: // TX
-                LCDIF_DAT8((setbit >> 5) & 1 ? 0 : 0xFF);
+                v = (setbit >> 5) & 1 ? 0 : 0xFF;
                 break;
             case 37: // Left
-                LCDIF_DAT8((setbit >> 0) & 1 ? 0 : 0xFF);
+                v = (setbit >> 0) & 1 ? 0 : 0xFF;
                 break;
             case 44: // a..z
-                LCDIF_DAT8((setbit >> 3) & 1 ? 0 : 0xFF);
+                v = (setbit >> 3) & 1 ? 0 : 0xFF;
                 break;
             case 50: // RX
-                LCDIF_DAT8((setbit >> 6) & 1 ? 0 : 0xFF);
+                v = (setbit >> 6) & 1 ? 0 : 0xFF;
                 break;
             case 64: // Right
-                LCDIF_DAT8((setbit >> 1) & 1 ? 0 : 0xFF);
+                v = (setbit >> 1) & 1 ? 0 : 0xFF;
                 break;
             case 82: // Busy
-                LCDIF_DAT8((setbit >> 4) & 1 ? 0 : 0xFF);
+                v = (setbit >> 4) & 1 ? 0 : 0xFF;
                 break;
 
             default:
-                LCDIF_DAT8(0xFF);
+                v = 0xFF;
             }
+            rowbuf[x] = v;
         }
+        /* OP-032: one 0x2C + one bulk data write per row instead of 86 single-byte writes. */
+        LCDIF_CMD8(0x2C);
+        LCDIF_WriteDAT(rowbuf, ex - sx);
     }
 }
 
@@ -451,6 +467,11 @@ void portDispReadBackVRAM(uint32_t x_start, uint32_t y_start, uint32_t x_end, ui
     if ((xstart > xend) || (ystart > yend)) {
         return;
     }
+
+    if ((xend > SCREEN_WIDTH - 1u) || (yend > SCREEN_END_Y)) {
+        return;
+    }
+
     uint32_t p = 0;
     for (uint32_t line_i = ystart; line_i <= yend; line_i++) {
 
@@ -477,13 +498,7 @@ void portDispFlushAreaBuf(uint32_t x_start, uint32_t y_start, uint32_t x_end, ui
         return;
     }
 
-    if (
-        (x_start > SCREEN_WIDTH + 1) ||
-        (x_end > SCREEN_WIDTH + 1) ||
-        (y_start > SCREEN_END_Y + 0) ||
-        (y_end > SCREEN_END_Y + 0)
-
-    ) {
+    if ((xend > SCREEN_WIDTH - 1u) || (yend > SCREEN_END_Y)) {
         return;
     }
 

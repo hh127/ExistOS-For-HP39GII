@@ -30,10 +30,24 @@
 //#include "mpy_port.h"
 void check_emulator_status();
 
+/* OP-024: keyboard IRQ counter incremented in SysIRQ.c (no printf in IRQ). */
+extern volatile uint32_t g_key_irq_cnt;
+
 uint32_t OnChipMemorySize = BASIC_RAM_SIZE;
 uint32_t SwapMemorySize = 0;
 uint32_t TotalAllocatableSize = BASIC_RAM_SIZE;
 bool MemorySwapEnable = false;
+
+/* OP-026: the loader reports the ZRAM-backed logical RAM size through
+   LL_SWI_MEM_PHY_INFO.  Never let the guest heap believe in more memory than
+   the host can actually back. */
+static void clampOnChipMemorySize(void) {
+    if (OnChipMemorySize > GUEST_RAM_LOGICAL_SIZE) {
+        printf("HEAP: loader reported %lu KiB > logical %u KiB, clamped.\n",
+               (unsigned long)(OnChipMemorySize / 1024), (unsigned)(GUEST_RAM_LOGICAL_SIZE / 1024));
+        OnChipMemorySize = GUEST_RAM_LOGICAL_SIZE;
+    }
+}
 
 void enableMemSwap(bool enable) {
     MemorySwapEnable = enable;
@@ -47,6 +61,48 @@ void enableMemSwap(bool enable) {
 }
 
 volatile unsigned long ulHighFrequencyTimerTicks;
+
+#if OP039_ENABLE
+/* OP-039: .sys_stack high-water marks.
+ * The 4 KiB .sys_stack region (Script/sys_ld.script:104-108) backs the IRQ
+ * handler stack ([SYSTEM_STACK-0x500, SYSTEM_STACK)) and the SWI handler stack
+ * ([SYSTEM_STACK-0x1000, SYSTEM_STACK-0x500), see main() below). Boot code uses
+ * the region while the scheduler starts, so the first printTaskList() call
+ * paints the whole region with 0xA5 with guest IRQs masked; every later scan
+ * reports the deepest word overwritten since that moment. */
+extern uint32_t SYSTEM_STACK; // in ld script
+#define OP039_SYS_STACK_SIZE  0x1000u
+#define OP039_SYS_STACK_SPLIT 0x500u
+#define OP039_STACK_PATTERN   0xA5A5A5A5u
+static uint32_t op039_stack_filled = 0;
+
+static void op039_stack_fill(void) {
+    uint32_t top = (uint32_t)&SYSTEM_STACK;
+    uint32_t *p;
+    if (op039_stack_filled) {
+        return;
+    }
+    ll_enable_irq(false); /* no exception handler may use the region meanwhile */
+    for (p = (uint32_t *)(top - OP039_SYS_STACK_SIZE); (uint32_t)p < top; p++) {
+        *p = OP039_STACK_PATTERN;
+    }
+    op039_stack_filled = 1;
+    ll_enable_irq(true);
+}
+
+static uint32_t op039_stack_used(uint32_t region_lo, uint32_t region_hi) {
+    uint32_t *p;
+    if (!op039_stack_filled) {
+        return 0;
+    }
+    for (p = (uint32_t *)region_lo; (uint32_t)p < region_hi; p++) {
+        if (*p != OP039_STACK_PATTERN) {
+            return region_hi - (uint32_t)p;
+        }
+    }
+    return 0;
+}
+#endif
 
 char pcWriteBuffer[4096];
 void printTaskList() {
@@ -63,6 +119,7 @@ void printTaskList() {
     vTaskGetRunTimeStats((char *)&pcWriteBuffer);
     printf("%s\n", pcWriteBuffer);
     printf("Status:  X-Running  R-Ready  B-Block  S-Suspend  D-Delete\n");
+    printf("Key IRQ:%lu\n", (unsigned long)g_key_irq_cnt);
 
     uint32_t free, total;
     float mem_cmpr = ll_mem_comprate();
@@ -76,13 +133,28 @@ void printTaskList() {
     printf("Compression_rate: %.2f\n", mem_cmpr);
     printf("SRAM Heap Pre-allocated: %d KB\n", getOnChipHeapAllocated() / 1024);
     printf("Swap Heap Pre-allocated: %d KB\n", getSwapMemHeapAllocated() / 1024);
+#if OP039_ENABLE
+    {
+        uint32_t top;
+        op039_stack_fill();
+        top = (uint32_t)&SYSTEM_STACK;
+        printf("SysStk: IRQ:%lu/%u SVC:%lu/%u\n",
+               (unsigned long)op039_stack_used(top - OP039_SYS_STACK_SPLIT, top),
+               (unsigned)OP039_SYS_STACK_SPLIT,
+               (unsigned long)op039_stack_used(top - OP039_SYS_STACK_SIZE, top - OP039_SYS_STACK_SPLIT),
+               (unsigned)(OP039_SYS_STACK_SIZE - OP039_SYS_STACK_SPLIT));
+    }
+#endif
     //    printf("Free memory:   %d Bytes\n", (unsigned int)xPortGetFreeHeapSize());
 }
 
 void vTask1(void *par1) {
+    /* OP-024: PrintTask keeps full, human-readable output but at 1/3 the rate
+       (10 s -> 30 s).  The first dump still happens immediately at boot, which
+       is what the EMU-02 "SYSTEM STATUS" marker relies on. */
     while (1) {
         printTaskList();
-        vTaskDelay(pdMS_TO_TICKS(10000));
+        vTaskDelay(pdMS_TO_TICKS(30000));
     }
 }
 
@@ -137,11 +209,16 @@ void main_thread() {
     // printf("R13:%08x\n", get_stack());
 
     void SystemUIInit();
-    SystemUIInit();
+
+    /* OP-018: mount before the UI task exists so the whole boot sees one
+       filesystem state; SystemUIInit() creates the UI task, which then only
+       reports/repairs a failed mount in checkFS(). */
     SystemFSInit();
+    SystemUIInit();
     
-    // 初始化崩溃日志系统
-    crash_log_init();
+    /* OP-018: crash_log_init() moved to the UI task (checkFS, after the mount
+       state is final); calling it here raced the mount and permanently
+       disabled crash logging on a fresh flash. */
 
     // StartKhiCAS();
 
@@ -172,6 +249,7 @@ void main() {
     if (memsz > OnChipMemorySize) {
         OnChipMemorySize = memsz;
     }
+    clampOnChipMemorySize();
 
     VROMLoader_Initialize();
 
@@ -184,6 +262,7 @@ void main() {
     if (total_comp > OnChipMemorySize) {
         OnChipMemorySize = total_comp;
     }
+    clampOnChipMemorySize();
     SwapMemorySize = ll_mem_swap_size();
     TotalAllocatableSize = OnChipMemorySize + SwapMemorySize;
 

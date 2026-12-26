@@ -12,7 +12,7 @@ static SystemConfig g_config = {0};
 // 简单的JSON解析辅助函数
 static int find_json_value(const char* json, const char* key, char* value, int max_len) {
     char search_key[64];
-    sprintf(search_key, "\"%s\":", key);
+    snprintf(search_key, sizeof(search_key), "\"%s\":", key);
     
     char* key_pos = strstr(json, search_key);
     if (!key_pos) return -1;
@@ -33,26 +33,33 @@ static int find_json_value(const char* json, const char* key, char* value, int m
         value[len] = '\0';
         return 0;
     }
-    // 处理数字值
+    // 处理数字/布尔值：遇分隔符或空白（含换行/制表）结束
     else {
         char* value_end = value_start;
-        while (*value_end != '\0' && *value_end != ',' && *value_end != '}' && *value_end != ' ') value_end++;
+        while (*value_end != '\0' && *value_end != ',' && *value_end != '}' &&
+               *value_end != ' ' && *value_end != '\n' && *value_end != '\r' && *value_end != '\t') {
+            value_end++;
+        }
         
         int len = value_end - value_start;
         if (len >= max_len) len = max_len - 1;
         strncpy(value, value_start, len);
         value[len] = '\0';
+        // 兜底：去掉尾部空白
+        while (len > 0 && (value[len - 1] == ' ' || value[len - 1] == '\n' || value[len - 1] == '\r' || value[len - 1] == '\t')) {
+            value[--len] = '\0';
+        }
         return 0;
     }
 }
 
 // 初始化配置系统
 void config_init(void) {
-    // 设置默认配置
+    // 设置默认配置（OP-018: 配置文件需要已挂载的文件系统，由 UI 任务在 checkFS() 之后加载）
     config_reset_to_default();
     
-    // 尝试加载配置文件
-    config_load();
+    /* OP-018: config_load() needs a mounted volume; UICore.cpp calls it after
+       checkFS() has settled the mount state instead of reading before mount. */
 }
 
 // 重置配置为默认值
@@ -87,13 +94,13 @@ void config_load(void) {
     
     UINT bytes_read;
     res = f_read(&file, buffer, 1023, &bytes_read);
-    buffer[bytes_read] = '\0';
     f_close(&file);
-    
+
     if (res != FR_OK) {
         free(buffer);
         return;
     }
+    buffer[bytes_read] = '\0';
     
     // 解析JSON
     char value[32];

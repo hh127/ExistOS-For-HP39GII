@@ -22,4 +22,5 @@ target_compile_options(khicas_lib PRIVATE
     -Os 
     -pipe 
     -DHP39
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>
 )

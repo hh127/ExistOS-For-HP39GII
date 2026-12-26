@@ -1,0 +1,18 @@
+{
+  "manifest_version": 1,
+  "recorded_at": "2026-12-26",
+  "note": "EMU-03 golden frames used by emu03_visual.py --golden-set <name> --diff-crop 22,190,553,409. Captured from the EmuGII chain pinned in emulator-lock.json. Sets: desktop2 (boot to desktop, 3 frames); e03-khicas-260 (4 frames: desktop 200/230/260 + KhiCAS banner 300; schedule f2@142,200,230,260,enter@265,300 --key-hold-ms 600). 2026-12-26: golden frames refreshed after the OP-009d follow-up cleanup (boot prompt remnants and full-window resume repaint removed). Regenerate with --update-golden only for intentional UI changes.",
+  "sets": {
+    "desktop2": {
+      "shot-200.png": "bcaa62a951285268f180bc85c3a6fddd58e6368a97cd1dfab9863332813c9cca",
+      "shot-230.png": "ff92171f6ea0aabf7a98fdc6bae0497bc4bd5c5ad6759ab7cf2f63263d405394",
+      "shot-260.png": "4ca2fea4a417bfabb81ed7fedc333cdfd71801d2fc1bee244d0363e57dc008a7"
+    },
+    "e03-khicas-260": {
+      "shot-200.png": "2371f20c8016baa7a9d9c0a909ff41eaebd3932b38cbac66dcd2dc61dbf4dff3",
+      "shot-230.png": "2371f20c8016baa7a9d9c0a909ff41eaebd3932b38cbac66dcd2dc61dbf4dff3",
+      "shot-260.png": "e43280dd57edbd99745f8043ae268520c773a807b92e499eaeecbe5c379a7705",
+      "shot-300.png": "38bb176c35dc97c88ab767e616e617ed31d1ba2d26ad1050db28026e3260abd1"
+    }
+  }
+}

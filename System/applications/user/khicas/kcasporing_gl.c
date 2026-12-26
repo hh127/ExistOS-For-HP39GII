@@ -1,4 +1,4 @@
-
+﻿
 #include "FreeRTOS.h"
 #include "task.h"
 
@@ -24,7 +24,18 @@ char *virtual_screen=0;
 
 char *scale_vir_screen=0;
 
-char * screen_1bpp =(char *)0x02000000;
+/* OP-036: 1bpp flush staging band. The 1bpp path only expands a few 8bpp rows
+ * at a time before handing them to the display SWI, so the full
+ * VIR_LCD_PIX_H*VIR_LCD_PIX_W (32,512 B) virtual screen buffer is not needed
+ * for that; it is only used by the 8bpp paths below.  Keeping this band in
+ * .bss makes the staging independent of pvPortMalloc() failure. */
+#define VGL_BAND_ROWS   (4)
+static char vgl_band[VGL_BAND_ROWS * VIR_LCD_PIX_W];
+
+/* OP-020/036 follow-up (awardat 58c31f91): allocate the 1bpp screen from the
+   guest heap instead of a fixed guest-RAM address (0x02000000) whose
+   ownership by KhiCAS was never established; vGL_Initialize() allocates it. */
+char * screen_1bpp = 0;
 
 #define X_OFFSET    (0)
 #define Y_OFFSET    (-10)
@@ -50,31 +61,134 @@ static bool ImmediateRefrush = false;
 extern bool khicasRunning;
 int khicas_1bpp=1; // assumes W is a multiple of 8
 
+/* OP-009e: KhiCAS-side key observability (C1) */
+uint32_t g_kc_key_calls;
+uint32_t g_kc_key_events;
+uint32_t g_kc_home_seen;
+uint32_t g_kc_on_seen;
+uint32_t g_kc_shift_seen;
+
+/* OP-009e: keyStatus/rshift live in khicas_stub.cpp (extern "C", C linkage) and
+   survive between sessions; clear them before a new KhiCAS session starts so a
+   stale SHIFT latch cannot invert the first SHIFT press of the next session. */
+extern char keyStatus;
+extern int rshift;
+extern int intBit;
+
+void vGL_keyStateReset(void)
+{
+    keyStatus = 0;
+    rshift = 0;
+    /* P2-10: do not leave the previous session's indicator bits on screen. */
+    intBit = 0;
+    ll_disp_set_indicator(intBit, -1);
+}
+
+/* OP-032: dirty row bitmap for the 1bpp path (127 rows -> 16 B). */
+static uint32_t vs_dirty[4] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+static inline void vGL_mark_row(int y) {
+  if ((y < 0) || (y >= VIR_LCD_PIX_H)) {
+    return;
+  }
+  /* P2-8: share the bitmap with the flush task through a critical section. */
+  taskENTER_CRITICAL();
+  vs_dirty[y >> 5] |= (1u << (y & 31));
+  taskEXIT_CRITICAL();
+}
+
+static inline void vGL_mark_all(void) {
+  taskENTER_CRITICAL();
+  for (int i = 0; i < 4; i++) {
+    vs_dirty[i] = 0xFFFFFFFFu;
+  }
+  taskEXIT_CRITICAL();
+}
+
+/* Expand one 1bpp row into a 256-byte 8bpp row. */
+static void vGL_expand_row(int r, char *dst) {
+  char *src = screen_1bpp + (VIR_LCD_PIX_W / 8) * r;
+  char *end = dst + VIR_LCD_PIX_W;
+  for (; dst < end; dst += 8, ++src) {
+    char cur = *src;
+    if (cur) {
+      dst[0]=(cur&1)?0xff:0; dst[1]=(cur&2)?0xff:0;
+      dst[2]=(cur&4)?0xff:0; dst[3]=(cur&8)?0xff:0;
+      dst[4]=(cur&16)?0xff:0; dst[5]=(cur&32)?0xff:0;
+      dst[6]=(cur&64)?0xff:0; dst[7]=(cur&128)?0xff:0;
+    } else {
+      *((unsigned *) dst)=0;
+      *((unsigned *) &dst[4])=0;
+    }
+  }
+}
+
+/* OP-036: lazily allocate the full 8bpp virtual screen.  It is only used
+ * while the KhiCAS library clears khicas_1bpp around Graph2d::ui(), a path
+ * the 1bpp text/console UI never enters; allocating it on first use keeps
+ * 32,512 B of heap available unless that path is really taken.  Callers
+ * cope with NULL instead of dereferencing it if the allocation fails. */
+static char *vGL_vscreen(void) {
+  if (!virtual_screen) {
+    virtual_screen = pvPortMalloc(VIR_LCD_PIX_H * VIR_LCD_PIX_W);
+    if (!virtual_screen)
+      printf("Failed to alloca virtual screen memory!\n");
+  }
+  return virtual_screen;
+}
+
 void vGL_FlushVScreen()
 {
   if (khicas_1bpp){
-    char *src=screen_1bpp;
-    for (int r=0;r<VIR_LCD_PIX_H;++r){
-      char tab[VIR_LCD_PIX_W];
-      char *dest=tab,*end=dest+VIR_LCD_PIX_W;
-      for (;dest<end;dest+=8,++src){
-        char cur=*src;
-        if (cur){
-          dest[0]=(cur&1)?0xff:0; 
-          dest[1]=(cur&2)?0xff:0; 
-          dest[2]=(cur&4)?0xff:0; 
-          dest[3]=(cur&8)?0xff:0; 
-          dest[4]=(cur&16)?0xff:0; 
-          dest[5]=(cur&32)?0xff:0; 
-          dest[6]=(cur&64)?0xff:0; 
-          dest[7]=(cur&128)?0xff:0; 
+    /* P2-8: snapshot and clear atomically; rows marked while we flush stay
+       dirty for the next pass instead of being silently lost. */
+    uint32_t dirty[4];
+    taskENTER_CRITICAL();
+    for (int i = 0; i < 4; i++) {
+      dirty[i] = vs_dirty[i];
+      vs_dirty[i] = 0;
+    }
+    taskEXIT_CRITICAL();
+    if ((dirty[0] | dirty[1] | dirty[2] | dirty[3]) == 0) {
+      return;
+    }
+    int y = 0;
+    while (y < VIR_LCD_PIX_H) {
+      if (!(dirty[y >> 5] & (1u << (y & 31)))) {
+        y++;
+        continue;
+      }
+      int s = y, e = y, gap = 0, yy = y + 1;
+      while (yy < VIR_LCD_PIX_H) {
+        if (dirty[yy >> 5] & (1u << (yy & 31))) {
+          e = yy;
+          gap = 0;
+        } else {
+          if (++gap > 2) {
+            break;
+          }
         }
-        else {
-          *((unsigned *) dest)=0;
-          *((unsigned *) &dest[4])=0;
+        yy++;
+      }
+      if ((e - s + 1) >= 4) {
+        int band_start = s;
+        while (band_start <= e) {
+          int band_end = band_start + VGL_BAND_ROWS - 1;
+          if (band_end > e)
+            band_end = e;
+          for (int r = band_start; r <= band_end; r++) {
+            vGL_expand_row(r, vgl_band + (r - band_start) * VIR_LCD_PIX_W);
+          }
+          ll_disp_put_area(vgl_band, 0, band_start, VIR_LCD_PIX_W - 1, band_end);
+          band_start = band_end + 1;
+        }
+      } else {
+        char tab[VIR_LCD_PIX_W];
+        for (int r = s; r <= e; r++) {
+          vGL_expand_row(r, tab);
+          ll_disp_put_area(tab, 0, r, VIR_LCD_PIX_W - 1, r);
         }
       }
-      ll_disp_put_area(tab, 0, r, VIR_LCD_PIX_W - 1, r);      
+      y = e + 1;
     }
     return;
   }
@@ -98,7 +212,8 @@ void vGL_FlushVScreen()
     }
     ll_disp_put_area(scale_vir_screen, 0, 0, VIR_LCD_PIX_W - 1, VIR_LCD_PIX_H - 1);
 #else
-    ll_disp_put_area(virtual_screen, 0, 1, VIR_LCD_PIX_W - 1, VIR_LCD_PIX_H - 1);
+    if (virtual_screen)
+      ll_disp_put_area(virtual_screen, 0, 1, VIR_LCD_PIX_W - 1, VIR_LCD_PIX_H - 1);
 #endif
 }
 
@@ -113,9 +228,13 @@ void vGL_set_pixel(unsigned x,unsigned y,int c){
       screen_1bpp[pos] |= shift;
     else
       screen_1bpp[pos] &= ~shift;
+    vGL_mark_row((int)y);
   }
-  else
-    virtual_screen[x + y * VIR_LCD_PIX_W] = c;
+  else {
+    char *vs = vGL_vscreen();
+    if (vs)
+      vs[x + y * VIR_LCD_PIX_W] = c;
+  }
 }
 
 void vGL_SetPoint(unsigned int x, unsigned int y, int c)
@@ -142,7 +261,10 @@ int vGL_GetPoint(unsigned int x,unsigned int y)
       int pos=(x+VIR_LCD_PIX_W*y)>>3;
       return (screen_1bpp[pos] & shift)?0xff:0;
     }    
-    return virtual_screen[x + y * VIR_LCD_PIX_W];
+    {
+      char *vs = vGL_vscreen();
+      return vs ? vs[x + y * VIR_LCD_PIX_W] : 0;
+    }
 }  
     
 void vGL_putChar(int x0, int y0, char ch, int fg, int bg, int fontSize) {
@@ -325,12 +447,16 @@ void vGL_reverseArea(unsigned int x0, unsigned int y0, unsigned int x1, unsigned
           int pos=(x+VIR_LCD_PIX_W*y)>>3;
           screen_1bpp[pos] ^= shift; 
         }
+        vGL_mark_row(y);
       }
     }
     else {
-      for (int y = y0; y < y1; y++){
-        for (int x = x0; x < x1; x++) {
-          virtual_screen[x + y * VIR_LCD_PIX_W] = ~virtual_screen[x + y * VIR_LCD_PIX_W];
+      char *vs = vGL_vscreen();
+      if (vs) {
+        for (int y = y0; y < y1; y++){
+          for (int x = x0; x < x1; x++) {
+            vs[x + y * VIR_LCD_PIX_W] = ~vs[x + y * VIR_LCD_PIX_W];
+          }
         }
       }
     }
@@ -350,7 +476,7 @@ static void vGL_flushTask(void *arg)
             _delay = 0;
         }else{
             _delay++;
-            if(_delay > 5){
+            if((_delay > 5) && ((vs_dirty[0] | vs_dirty[1] | vs_dirty[2] | vs_dirty[3]) != 0)){
                 _delay = 0;
                 vGL_FlushVScreen(); 
             }
@@ -395,6 +521,7 @@ void vGL_concurEnable(bool enable)
 
 static void vGL_consoleTask(void *arg)
 {
+    uint32_t kc_round = 0;
     while(1)
     { 
         if(cursor_enable)
@@ -402,6 +529,28 @@ static void vGL_consoleTask(void *arg)
             vGL_concur_reverse();
         }
         vTaskDelay(pdMS_TO_TICKS(500));
+        kc_round++;
+        /* OP-009e: print only when a counter changes, plus a 15 s liveness heartbeat,
+           so an idle KhiCAS console does not flood the serial log. */
+        if (kc_round >= 30u) {
+            static uint32_t last_calls, last_evt, last_home, last_on, last_shift;
+            if (last_calls != g_kc_key_calls || last_evt != g_kc_key_events ||
+                last_home != g_kc_home_seen || last_on != g_kc_on_seen ||
+                last_shift != g_kc_shift_seen) {
+                last_calls = g_kc_key_calls;
+                last_evt = g_kc_key_events;
+                last_home = g_kc_home_seen;
+                last_on = g_kc_on_seen;
+                last_shift = g_kc_shift_seen;
+                printf("KhiKey: calls=%lu evt=%lu home=%lu on=%lu shift=%lu\n",
+                       (unsigned long)g_kc_key_calls, (unsigned long)g_kc_key_events,
+                       (unsigned long)g_kc_home_seen, (unsigned long)g_kc_on_seen, (unsigned long)g_kc_shift_seen);
+            } else if ((kc_round % 30u) == 0u) {
+                printf("KhiKey: heartbeat calls=%lu evt=%lu\n",
+                       (unsigned long)g_kc_key_calls, (unsigned long)g_kc_key_events);
+            }
+            kc_round = 0;
+        }
         if(!khicasRunning)
         {
             vTaskDelete(NULL);
@@ -415,23 +564,23 @@ int vGL_Initialize() {
   if (!screen_1bpp) 
     return -1;
   memset(screen_1bpp, COLOR_WHITE, VIR_LCD_PIX_H * VIR_LCD_PIX_W / 8);
+  vGL_mark_all();
 
-  if (!virtual_screen)
-    virtual_screen = pvPortMalloc(VIR_LCD_PIX_H * VIR_LCD_PIX_W);
-  if (!virtual_screen) {
-    vPortFree(screen_1bpp);
-    printf("Failed to alloca virtual screen memory!\n");
-    return -1;
-  }
-  if (!khicas_1bpp)
+  /* OP-036: with khicas_1bpp == 1 the full 8bpp screen is not allocated
+   * here at all; the 1bpp flush uses the static vgl_band above and the rare
+   * transient 8bpp path allocates the buffer itself (vGL_vscreen). */
+  if (!khicas_1bpp) {
+    if (!vGL_vscreen()) {
+      return -1;
+    }
     memset(virtual_screen, COLOR_WHITE, VIR_LCD_PIX_H * VIR_LCD_PIX_W);
+  }
 
 #if SCALE_ENABLE
   scale_vir_screen = pvPortMalloc(VIR_LCD_PIX_W * VIR_LCD_PIX_W);
   if (!scale_vir_screen) {
     printf("Failed to alloca virtual scale screen memory!\n");
     vPortFree(virtual_screen);
-    vPortFree(screen_1bpp);
     virtual_screen=0;
     return -1;
   }
@@ -467,6 +616,7 @@ bool vGL_chkEsc()
  
 bool vGL_getkey(int *keyid)
 {
+    g_kc_key_calls++;
     uint32_t keys, key, kpress;
     static uint32_t last_key;
     static uint32_t last_press;
@@ -476,6 +626,7 @@ bool vGL_getkey(int *keyid)
     last_key = key;
     last_press = kpress;
     do{
+        vTaskDelay(pdMS_TO_TICKS(5)); // 2026-09-03：空闲轮询让出 CPU（触发系统 idle→waitIRQ 深度待机，KhiCAS 待机电流 80-90mA → ~50mA）；按键变化即时返回无响应损失
         keys = ll_vm_check_key();
         key = keys & 0xFFFF;
         kpress = keys >> 16;
@@ -493,6 +644,12 @@ bool vGL_getkey(int *keyid)
     last_key = key;
     last_press = kpress;
 
+    if (kpress) {
+        g_kc_key_events++;
+        if (key == KEY_HOME) g_kc_home_seen++;
+        else if (key == KEY_ON) g_kc_on_seen++;
+        else if (key == KEY_SHIFT) g_kc_shift_seen++;
+    }
     *keyid = key;
     return kpress;
 }

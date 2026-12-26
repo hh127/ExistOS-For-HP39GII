@@ -1,4 +1,4 @@
-/*
+﻿/*
  * The MIT License (MIT)
  *
  * Copyright (c) 2019 Ha Thach (tinyusb.org)
@@ -173,13 +173,16 @@ uint8_t MscCmdBuf[32];
 void tud_msc_inquiry_cb(uint8_t lun, uint8_t vendor_id[8], uint8_t product_id[16], uint8_t product_rev[4]) {
     (void)lun;
 
-    const char vid[] = "ExistOS USB";
-    const char pid[] = "Mass Storage";
-    const char rev[] = "1.0";
+    // SCSI INQUIRY 为定长字段：vendor 8 B / product 16 B / rev 4 B。
+    // TinyUSB 在调用本回调前已用空格预填三个字段（msc_device.c:338-342），
+    // 因此这里只按各字段容量拷贝，绝不越过 vendor_id 的 8 B 边界。
+    const char vid[] = "ExistOS";      // 7 字符 + NUL
+    const char pid[] = "Mass Storage"; // 12 字符 + NUL
+    const char rev[] = "1.0";          // 3 字符 + NUL
 
-    memcpy(vendor_id, vid, strlen(vid));
-    memcpy(product_id, pid, strlen(pid));
-    memcpy(product_rev, rev, strlen(rev));
+    memcpy(vendor_id, vid, sizeof(vid) - 1);   // 7 B，第 8 B 保持空格
+    memcpy(product_id, pid, sizeof(pid) - 1);  // 12 B，其余保持空格
+    memcpy(product_rev, rev, sizeof(rev) - 1); // 3 B，第 4 B 保持空格
 }
 
 // Invoked when received Test Unit Ready command.
@@ -216,7 +219,11 @@ void tud_msc_capacity_cb(uint8_t lun, uint32_t *block_count, uint16_t *block_siz
         break;
     case MSC_CONF_SYS_DATA:
     #ifndef RAW_FLASH_ACCESS
-        *block_count = FTL_GetSectorCount() - FLASH_FTL_DATA_SECTOR;
+        /* OP-012: FTL 容量不足保留区时负差值会以 uint32 巨量上报给主机；clamp 为 0。 */
+        {
+            int sectors = FTL_GetSectorCount() - FLASH_FTL_DATA_SECTOR;
+            *block_count = (sectors > 0) ? (uint32_t)sectors : 0u;
+        }
         *block_size = FTL_GetSectorSize();
         
        #else
@@ -285,6 +292,7 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset, void *buff
     //printf("RD:lba%d, off:%d, len:%d\n",lba, offset, bufsize);
     switch (g_MSC_Configuration) {
     case MSC_CONF_OSLOADER_EDB:
+        if ((bufsize == 0) || (bufsize > 2048)) return -1;  // host contract: <= CFG_TUD_MSC_EP_BUFSIZE
         memset(buffer, 0, bufsize);
         switch (lba) {
         case 0:
@@ -302,19 +310,30 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset, void *buff
         case 8:
             memcpy(buffer, msc_rec_disk_root, sizeof(msc_rec_disk_root));
             break;
-        case 40:
-            memcpy(buffer, MscCmdBuf, sizeof(MscCmdBuf));
-            break;
+        case 40: {
+            // MscCmdBuf 仅 32 B：按 offset 分片返回，主机以新 offset 继续读取
+            if (offset >= (uint32_t)sizeof(MscCmdBuf)) {
+                memset(buffer, 0, bufsize);
+                return (int32_t)bufsize;
+            }
+            uint32_t n = (uint32_t)sizeof(MscCmdBuf) - offset;
+            if (n > bufsize) n = bufsize;
+            memcpy(buffer, &MscCmdBuf[offset], n);
+            return (int32_t)n;
+        }
         default:
             //memset(buffer, 0, bufsize);
-            // 104 - 167
-            if ((lba >= 104) && (lba <= 167)) {
-                if (bufsize <= 2048) 
-                {
-                    memcpy(buffer, &binBuf[512 * (lba - 104)], bufsize);
-                }else{
-                    printf("MSC ERR READ\n");
-                }
+            // cluster3: LBA 104..167, 512 B/sector, capacity CDC_BINMODE_BUFSIZE
+            if ((lba >= MSC_EDB_DAT_FIRST_LBA) && (lba < (MSC_EDB_DAT_FIRST_LBA + MSC_EDB_DAT_SECTORS))) {
+                uint32_t off;
+                if (binBuf == NULL) return -1;      // RESETDBUF/BUFCHK not seen yet
+                if (offset >= MSC_EDB_DAT_SECTOR_SIZE) return -1;  // intra-sector offset only
+                off = MSC_EDB_DAT_SECTOR_SIZE * (lba - MSC_EDB_DAT_FIRST_LBA) + offset;
+                if (off >= (uint32_t)CDC_BINMODE_BUFSIZE) return -1;
+                uint32_t n = (uint32_t)CDC_BINMODE_BUFSIZE - off;
+                if (n > bufsize) n = bufsize;
+                memcpy(buffer, &binBuf[off], n);
+                return (int32_t)n;                  // short read is legal, TinyUSB continues
             }
 
             break;
@@ -333,12 +352,21 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset, void *buff
             memcpy(buffer, addr, bufsize);*/
             
             #ifndef RAW_FLASH_ACCESS
-            FTL_ReadSector(FLASH_FTL_DATA_SECTOR + lba, 1, buffer);
+            /* P2-7: bound the LBA before adding the FTL data base. */
+            {
+                int ftl_sectors = FTL_GetSectorCount();
+                if ((ftl_sectors <= FLASH_FTL_DATA_SECTOR) ||
+                    ((uint32_t)lba >= (uint32_t)(ftl_sectors - FLASH_FTL_DATA_SECTOR)))
+                    return -1;
+            }
+            if (FTL_ReadSector(FLASH_FTL_DATA_SECTOR + lba, 1, buffer) != 0)
+                return -1;
             #else
-            MTD_ReadPhyPage(lba, offset, bufsize, buffer);
+            if (MTD_ReadPhyPage(lba, offset, bufsize, buffer) < 0)  // -1=坏块；1=空页属正常
+                return -1;
             #endif
             }else{
-                printf("RD:lba=%ld, off:%ld, len:%ld\n",lba, offset, bufsize);
+                return -1;  // 多块读不受支持：明确失败，避免静默返回未初始化数据
             }
 
         }
@@ -364,9 +392,15 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset, void *buff
 }
 
 void parseCDCCommand(char *cmd);
-void MscSetCmd(char *cmd) {
+void MscSetCmd(const char *cmd) {
+    size_t len = 0;
+    if (cmd == NULL)
+        return;
     memset(MscCmdBuf, 0, sizeof(MscCmdBuf));
-    memcpy(MscCmdBuf, cmd, sizeof(MscCmdBuf));
+    // 只按源串实际长度拷贝（最多 sizeof(MscCmdBuf)-1），保留结尾 NUL，避免越界读取
+    while ((len < sizeof(MscCmdBuf) - 1) && (cmd[len] != '\0'))
+        len++;
+    memcpy(MscCmdBuf, cmd, len);
     //strcpy((char *)MscCmdBuf, cmd);
 }
 
@@ -381,26 +415,44 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *
     switch (g_MSC_Configuration) {
     case MSC_CONF_OSLOADER_EDB:
 
+        if ((bufsize == 0) || (bufsize > 2048)) return -1;  // host contract: <= CFG_TUD_MSC_EP_BUFSIZE
         if (lba == 40) {
-            buffer[bufsize - 1] = 0;
-            if ((strlen((const char *)buffer) - 1) > 0) {
-                buffer[(uint32_t)((strlen((const char *)buffer) - 1))] = 0;
+            uint32_t cmd_len;
+            if (bufsize == 0)
+                return -1;                  // 空写：拒绝（原实现会写 buffer[0-1]，越界）
+            if (offset != 0)
+                return -1;                  // CMD 通道不支持分片写
+            buffer[bufsize - 1] = 0;        // 强制 NUL 结尾
+            cmd_len = (uint32_t)strlen((const char *)buffer);
+            // 去掉行尾 \r\n；cmd_len==0 时不做下标运算，避免 size_t 回绕成 0xFFFFFFFF
+            while ((cmd_len > 0) && ((buffer[cmd_len - 1] == '\r') || (buffer[cmd_len - 1] == '\n'))) {
+                buffer[--cmd_len] = 0;
             }
-            parseCDCCommand((char *)buffer);
+            if (cmd_len > 0) {
+                parseCDCCommand((char *)buffer);
+            }
         }
 
-        if (binBuf != NULL) {
-            // 104 - 167
-            if ((lba >= 104) && (lba <= 167)) {
-                memcpy(&binBuf[512 * (lba - 104)], buffer, bufsize);
-            }
+        if ((lba >= MSC_EDB_DAT_FIRST_LBA) && (lba < (MSC_EDB_DAT_FIRST_LBA + MSC_EDB_DAT_SECTORS))) {
+            uint32_t off, n;
+            if (binBuf == NULL)
+                return -1;                  // RESETDBUF/BUFCHK not seen yet
+            if (offset >= MSC_EDB_DAT_SECTOR_SIZE)
+                return -1;                  // intra-sector offset only
+            off = MSC_EDB_DAT_SECTOR_SIZE * (lba - MSC_EDB_DAT_FIRST_LBA) + offset;
+            if (off >= (uint32_t)CDC_BINMODE_BUFSIZE)
+                return -1;
+            n = (uint32_t)CDC_BINMODE_BUFSIZE - off;
+            if (n > bufsize) n = bufsize;
+            memcpy(&binBuf[off], buffer, n);
+            return (int32_t)n;                  // short write is legal, TinyUSB retries remainder
         }
         break;
 
     case MSC_CONF_SYS_DATA:
         //printf("WR:lba%d, off:%d, len:%d\n",lba, offset, bufsize);
         //FTL_WriteSector(FLASH_FTL_DATA_SECTOR + lba, 1, buffer);
-        if(bufsize ==  2048)
+        if ((bufsize == 2048) && (offset == 0))
         {/*
             if (last_lba != lba) {
                 FTL_ReadSector(FLASH_FTL_DATA_SECTOR + lba, 1, MSCWRBuf);
@@ -414,13 +466,22 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *
             //MTD_WritePhyPage(lba, buffer);
             
             #ifndef RAW_FLASH_ACCESS
-            FTL_WriteSector(FLASH_FTL_DATA_SECTOR + lba, 1, buffer);
+            /* P2-7: bound the LBA before adding the FTL data base. */
+            {
+                int ftl_sectors = FTL_GetSectorCount();
+                if ((ftl_sectors <= FLASH_FTL_DATA_SECTOR) ||
+                    ((uint32_t)lba >= (uint32_t)(ftl_sectors - FLASH_FTL_DATA_SECTOR)))
+                    return -1;
+            }
+            if (FTL_WriteSector(FLASH_FTL_DATA_SECTOR + lba, 1, buffer) != 0)
+                return -1;
             #else
-            MTD_WritePhyPage(lba, buffer);
+            if (MTD_WritePhyPage(lba, buffer) != 0)
+                return -1;
             #endif
             
         }else{
-            printf("RD:lba=%ld, off:%ld, len:%ld\n",lba, offset, bufsize);
+            return -1;                  // 只接受整扇区写（2048 B、offset 0），其余明确失败
         }
         break;
 
@@ -448,7 +509,7 @@ int32_t tud_msc_scsi_cb(uint8_t lun, uint8_t const scsi_cmd[16], void *buffer, u
     // read10 & write10 has their own callback and MUST not be handled here
 
     void const *response = NULL;
-    uint16_t resplen = 0;
+    int32_t resplen = 0;
 
     // most scsi handled is input
     bool in_xfer = true;
@@ -468,9 +529,9 @@ int32_t tud_msc_scsi_cb(uint8_t lun, uint8_t const scsi_cmd[16], void *buffer, u
         break;
     }
 
-    // return resplen must not larger than bufsize
-    if (resplen > bufsize)
-        resplen = bufsize;
+    // return resplen must not larger than bufsize; 负数表示失败，直接透传给 TinyUSB
+    if (resplen > (int32_t)bufsize)
+        resplen = (int32_t)bufsize;
 
     if (response && (resplen > 0)) {
         if (in_xfer) {

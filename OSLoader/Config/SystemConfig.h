@@ -1,11 +1,14 @@
 
 #include "FreeRTOSConfig.h"
 
+/* OP-026: SRAM/heap layout constants live in include/MemLayout.h. */
+#include "MemLayout.h"
+
 #define VERSION     "0.2.0"
 
 
-#define MEMORY_BASE     (0)
-#define MEMORY_SIZE     (512*1024)
+#define MEMORY_BASE     (LDR_RAM_BASE)
+#define MEMORY_SIZE     (LDR_RAM_SIZE)
 
 #define SYS_LOG_BUFSIZE    (512)
 #define CDC_PATH_LOADER  0
@@ -21,7 +24,7 @@
 #define SYS_STACK_ADDR      (SVC_STACK_ADDR - 0x400)
 
 
-#define HEAP_END        (SYS_STACK_ADDR - 0x200)
+#define HEAP_END        (SYS_STACK_ADDR - LDR_HEAP_RESERVE)
 
 
 #define SEG_SIZE            1048576
@@ -39,17 +42,17 @@
     #define MEM_COMPRESSION_ALGORITHM     (MINILZO) //algorithm
 #endif
 
-#define TOTAL_MEM_PAGE  (292)
+#define TOTAL_MEM_PAGE  (260) /* OP-007: 32 Ki pages donated to binBuf private area */
 
 #if VMRAM_USE_FTL
     #if USE_TINY_PAGE
         #if USE_HARDWARE_DFLPT
             #if SEPARATE_VMM_CACHE
                 #if MEM_COMPRESSION_ALGORITHM
-                    #define NUM_CACHEPAGE_VROM             ( 160 )  
+                    #define NUM_CACHEPAGE_VROM             ( 128 ) /* OP-007: 160->128, 32 pages freed for binBuf */  
                     #define NUM_CACHEPAGE_VRAM             ( 40 ) 
                     #define ZRAM_SIZE                      ( (TOTAL_MEM_PAGE - NUM_CACHEPAGE_VROM - NUM_CACHEPAGE_VRAM) * 1024 ) 
-                    #define ZRAM_COMPRESSED_SIZE           (int)( ZRAM_SIZE * 3 ) // (Assume that the compression ratio is 0.33)
+                    #define ZRAM_COMPRESSED_SIZE           ( (int)GUEST_RAM_LOGICAL_SIZE ) /* OP-026: 276 KiB logical RAM, see include/MemLayout.h */
                 #else 
                     #define NUM_CACHEPAGE_VROM             ( 64 )  
                     #define NUM_CACHEPAGE_VRAM             ( 64 ) 
@@ -139,8 +142,41 @@
 
 #define FLASH_FTL_DATA_SECTOR   4096    //8MB Start
 
+/* OP-010: ZRAM 写回回退策略（见 audit/03-design-OP-010.md §4.6）。
+ * 正常路径不变；仅当压缩块分配失败时按 原页直存 -> swap 溢出 分层回退。
+ * 三者均可用 -D 覆盖，用于 TEMP A/B 与紧急关闭。 */
+#ifndef ZRAM_DIRECT_STORE
+#define ZRAM_DIRECT_STORE       (1)          /* 不可压缩页原页直存 RAM */
+#endif
+#ifndef ZRAM_RAW_THRESHOLD
+#define ZRAM_RAW_THRESHOLD      (PAGE_SIZE)  /* LZO 输出 >= 此值即直存（1,023 B 以下压缩才更省） */
+#endif
+#ifndef ZRAM_SWAP_OVERFLOW
+#define ZRAM_SWAP_OVERFLOW      (1)          /* 池满溢出到保留 swap 扇区 */
+#endif
+/* OP-012: swap 溢出区按 FTL 扇区（2 KB）回写（vmMgr.c: onSector = offset/2048），
+ * 上界必须用扇区口径；改前用 VM_RAM_SIZE/PAGE_SIZE（guest 页数）比较
+ * FLASH_FTL_DATA_SECTOR（扇区数）：USE_TINY_PAGE=0（PAGE_SIZE=4096）配置下
+ * 页数只有扇区数一半，guest RAM 扩展时会漏判越界。 */
+#define ZRAM_SWAP_SECTOR_BASE   (0)
+#if (ZRAM_SWAP_SECTOR_BASE + (VM_RAM_SIZE / 2048)) > FLASH_FTL_DATA_SECTOR
+#error "swap overflow region overlaps FTL data area (see OP-012)"
+#endif
+
 #define MSC_CONF_OSLOADER_EDB   0
 #define MSC_CONF_SYS_DATA       1
+
+// MSC CDC 二进制数据缓冲（EDB cluster3: lba 104..167 × 512 B = 32 KB），start.c 的 binBuf 容量
+#define CDC_BINMODE_BUFSIZE     32768
+
+// MSC EDB cluster3 (DAT) geometry: LBA 104..167 x 512 B = 32 KiB
+#define MSC_EDB_DAT_FIRST_LBA   104
+#define MSC_EDB_DAT_SECTORS     64
+#define MSC_EDB_DAT_SECTOR_SIZE 512
+_Static_assert(CDC_BINMODE_BUFSIZE == MSC_EDB_DAT_SECTORS * MSC_EDB_DAT_SECTOR_SIZE,
+               "CDC_BINMODE_BUFSIZE must match EDB cluster3 DAT geometry");
+_Static_assert((CDC_BINMODE_BUFSIZE % PAGE_SIZE) == 0,
+               "CDC_BINMODE_BUFSIZE must be page aligned");
 
 #define VM_STATUS_SUSPEND           1
 #define VM_STATUS_RUNNING           2

@@ -33,7 +33,7 @@ uint32_t calc_sys_sym_hash() {
 
     int i = 0;
 
-    fr = sscanf((const char *)&buf_syself[i], "%08X %c %s", &addr, &type, s);
+    fr = sscanf((const char *)&buf_syself[i], "%08X %c %1023s", &addr, &type, s);
     while (fr == 3)
     {
         if ((type >= 'A') && type <= 'Z')
@@ -55,7 +55,7 @@ uint32_t calc_sys_sym_hash() {
                 break;
             }
         }
-        fr = sscanf((const char *)&buf_syself[i], "%08X %c %s", &addr, &type, s);
+        fr = sscanf((const char *)&buf_syself[i], "%08X %c %1023s", &addr, &type, s);
     }
     return hash;
     /*
@@ -76,8 +76,12 @@ int main(int argc, char **argv) {
     if (argc != 3) {
         Usage();
     }
-    strcpy(path_syself, argv[1]);
-    strcpy(path_sysbin, argv[2]);
+    if (strlen(argv[1]) >= sizeof(path_syself) || strlen(argv[2]) >= sizeof(path_sysbin)) {
+        fprintf(stderr, "Path too long\n");
+        exit(-1);
+    }
+    snprintf(path_syself, sizeof(path_syself), "%s", argv[1]);
+    snprintf(path_sysbin, sizeof(path_sysbin), "%s", argv[2]);
 
     f_syself = fopen(path_syself, "rb");
     if (!f_syself) {
@@ -91,15 +95,37 @@ int main(int argc, char **argv) {
         exit(-1);
     }
 
-    fseek(f_syself, 0, SEEK_END);
-    sz_syself = ftell(f_syself);
-    fseek(f_syself, 0, SEEK_SET);
+    if (fseek(f_syself, 0, SEEK_END) != 0) {
+        fprintf(stderr, "Failed to seek syself\n");
+        fclose(f_syself);
+        fclose(f_sysbin);
+        exit(-1);
+    }
+    long syself_size = ftell(f_syself);
+    if (syself_size <= 0) {
+        fprintf(stderr, "Failed to size syself\n");
+        fclose(f_syself);
+        fclose(f_sysbin);
+        exit(-1);
+    }
+    sz_syself = (size_t)syself_size;
+    if (fseek(f_syself, 0, SEEK_SET) != 0) {
+        fprintf(stderr, "Failed to rewind syself\n");
+        fclose(f_syself);
+        fclose(f_sysbin);
+        exit(-1);
+    }
 
     // fseek(f_sysbin, 0, SEEK_END);
     sz_sysbin = 4 * 32;
-    fseek(f_sysbin, 0, SEEK_SET);
+    if (fseek(f_sysbin, 0, SEEK_SET) != 0) {
+        fprintf(stderr, "Failed to rewind sysbin\n");
+        fclose(f_syself);
+        fclose(f_sysbin);
+        exit(-1);
+    }
 
-    buf_syself = malloc(sz_syself);
+    buf_syself = malloc(sz_syself + 1);
     if (!buf_syself) {
         fprintf(stderr, "Failed to alloc memory 1\n");
         exit(-1);
@@ -111,8 +137,15 @@ int main(int argc, char **argv) {
         exit(-1);
     }
 
-    fread(buf_sysbin, 1, sz_sysbin, f_sysbin);
-    fread(buf_syself, 1, sz_syself, f_syself);
+    if (fread(buf_sysbin, 1, sz_sysbin, f_sysbin) != sz_sysbin) {
+        fprintf(stderr, "Failed to read sysbin\n");
+        exit(-1);
+    }
+    if (fread(buf_syself, 1, sz_syself, f_syself) != sz_syself) {
+        fprintf(stderr, "Failed to read syself\n");
+        exit(-1);
+    }
+    buf_syself[sz_syself] = 0;
 
     if (
         (((uint32_t *)buf_sysbin)[0] != 0xEF5AE0EF) || ((uint32_t *)buf_sysbin)[1] != 0xFECDAFDE) {
@@ -128,12 +161,24 @@ int main(int argc, char **argv) {
 
     ((uint32_t *)buf_sysbin)[3] = hash;
 
-    fseek(f_sysbin, 0, SEEK_SET);
+    if (fseek(f_sysbin, 0, SEEK_SET) != 0) {
+        fprintf(stderr, "Failed to rewind sysbin\n");
+        fclose(f_sysbin);
+        fclose(f_syself);
+        exit(-1);
+    }
 
-    fwrite(buf_sysbin, 1, sz_sysbin, f_sysbin);
+    if (fwrite(buf_sysbin, 1, sz_sysbin, f_sysbin) != sz_sysbin) {
+        fprintf(stderr, "Failed to write sysbin\n");
+        fclose(f_sysbin);
+        fclose(f_syself);
+        exit(-1);
+    }
 
-    fclose(f_sysbin);
-    fclose(f_syself);
+    if (fclose(f_sysbin) != 0 || fclose(f_syself) != 0) {
+        fprintf(stderr, "Failed to close files\n");
+        exit(-1);
+    }
     free(buf_sysbin);
     free(buf_syself);
 

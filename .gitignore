@@ -67,6 +67,7 @@ CMakeFiles/
 .cmake/
 build/
 build/.cmake/
+build-repro/
 .cache/
 compile_commands.json
 
@@ -81,3 +82,10 @@ sysigner
 
 # nix outputs
 result
+
+# Local build/validation artifacts (workspace repo/out)
+/out/
+
+# Python bytecode produced by verification harness
+__pycache__/
+*.pyc

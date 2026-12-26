@@ -71,8 +71,9 @@ uint32_t portLRADCConvCh(uint32_t ch, uint32_t samples)
 
 void port_LRADC_IRQ(uint32_t ch)
 {
-
-    INFO("\n\nLRADC IRQ:%ld, val:%d\n", ch, BF_RDn(LRADC_CHn, ch, VALUE));
+    /* OP-024: deferred logging; this channel IRQ is not enabled in the product
+       (battery sampling polls LRADC), but keep the handler off the UART path. */
+    dbg_isr_log(DBG_EVT_LRADC_IRQ, ch, BF_RDn(LRADC_CHn, ch, VALUE));
     HW_LRADC_CTRL1_CLR(1 << ch);  
 
 

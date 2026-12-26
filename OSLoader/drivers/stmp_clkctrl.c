@@ -11,22 +11,87 @@
 
 #define PLL_FREQ_HZ (480000000UL)
 
+/* OP-021: bounded waits + divider range guards for the clock tree.
+ * CLKCTRL_CPU.DIV_CPU is a 10-bit field, CLKCTRL_HBUS.DIV is a 5-bit field and
+ * CLKCTRL_FRAC.CPUFRAC only accepts 18..35. Larger values are masked, not
+ * rejected, so the old unchecked writes could land on a different divider than
+ * requested (1024 -> 0, 33 -> 1, i.e. a *faster* HCLK). Values outside the
+ * hardware range are ignored now and the previous divider stays programmed.
+ * PLL LOCK and the HBUS/CPU BUSY bits are driven by the hardware while a change
+ * is not applied yet; the old code waited on them without a bound and could
+ * hang the boot if the PLL never locked. Those waits are bounded now and keep
+ * the previous clock setup on timeout instead of a half-applied divider. */
+#define CLK_PLL_LOCK_TIMEOUT_US 1000u
+#define CLK_BUSY_TIMEOUT_US     1000u
+#define CLK_CPU_DIV_MAX         0x3FFu
+#define CLK_HCLK_DIV_MAX        0x1Fu
+#define CLK_CPUFRAC_MIN         18u
+#define CLK_CPUFRAC_MAX         35u
+
 int g_slowdown_enable = 0;
 static uint8_t min_cpu_frac_sd = CPU_DIVIDE_IDLE_INTIAL;
 
-static void PLLEnable(bool enable) {
+/* Bounded wait for a divider change to be applied; false = still busy. */
+static bool clkctrl_wait_hbus_idle(uint32_t timeout_us)
+{
+    uint32_t waited = 0;
+
+    while (BF_RD(CLKCTRL_HBUS, BUSY)) {
+        if (waited >= timeout_us) {
+            return false;
+        }
+        portDelayus(1);
+        waited++;
+    }
+    return true;
+}
+
+static bool clkctrl_wait_cpu_idle(uint32_t timeout_us)
+{
+    uint32_t waited = 0;
+
+    while (BF_RD(CLKCTRL_CPU, BUSY_REF_CPU)) {
+        if (waited >= timeout_us) {
+            return false;
+        }
+        portDelayus(1);
+        waited++;
+    }
+    return true;
+}
+
+static bool PLLEnable(bool enable) {
+    uint32_t waited = 0;
+
     BF_SETV(CLKCTRL_PLLCTRL0, POWER, enable);
-    portDelayus(20);
+    if (!enable) {
+        portDelayus(20);
+        return true;
+    }
+    while (!BF_RD(CLKCTRL_PLLCTRL1, LOCK)) {
+        if (waited >= CLK_PLL_LOCK_TIMEOUT_US) {
+            /* PLL did not lock in time: stay on the current clock source. */
+            return false;
+        }
+        portDelayus(1);
+        waited++;
+    }
+    return true;
 }
 
 void setHCLKDivider(uint32_t div) 
 {
-    if (!div) {
+    if (!div || div > CLK_HCLK_DIV_MAX) {
         return;
     }
-    while(BF_RD(CLKCTRL_HBUS, BUSY));
+    if (!clkctrl_wait_hbus_idle(CLK_BUSY_TIMEOUT_US)) {
+        /* Still busy: keep the previous divider instead of a partial write. */
+        return;
+    }
     BF_SETV(CLKCTRL_HBUS, DIV, div);
-    while(BF_RD(CLKCTRL_HBUS, BUSY));
+    /* The field is finished below even if BUSY is late, otherwise the divider
+     * would stay at the old-OR-requested mix. */
+    (void)clkctrl_wait_hbus_idle(CLK_BUSY_TIMEOUT_US);
     BF_CLRV(CLKCTRL_HBUS, DIV, BF_RD(CLKCTRL_HBUS, DIV) ^ div);
 
 }
@@ -80,12 +145,16 @@ void setCPUDivider(uint32_t div)
 {
     //uint32_t val = BF_RD(CLKCTRL_CPU, DIV_CPU);
     //INFO("CPU old Div:%lu\n", val);
-    if (!div) {
+    if (!div || div > CLK_CPU_DIV_MAX) {
         return;
     }
-    //while (BF_RD(CLKCTRL_CPU, BUSY_REF_CPU));
+    /* OP-021 follow-up (awardat 38e196c real-device finding): BUSY_REF_CPU can
+       stay asserted while the CPU runs at div=1 (480 MHz). Treat the wait as a
+       best-effort delay and always write DIV_CPU; dropping the request on
+       timeout left frequency changes (e.g. 480 -> power-save) silently ignored. */
+    (void)clkctrl_wait_cpu_idle(CLK_BUSY_TIMEOUT_US);
     BF_SETV(CLKCTRL_CPU, DIV_CPU, div);
-    //while (BF_RD(CLKCTRL_CPU, BUSY_REF_CPU));
+    (void)clkctrl_wait_cpu_idle(CLK_BUSY_TIMEOUT_US);
     BF_CLRV(CLKCTRL_CPU, DIV_CPU, BF_RD(CLKCTRL_CPU, DIV_CPU) ^ div);
 
     //INFO("CPU new Div:%d\n", BF_RD(CLKCTRL_CPU, DIV_CPU));
@@ -93,7 +162,7 @@ void setCPUDivider(uint32_t div)
 
 void setCPUFracDivider(uint32_t div) {
 
-    if (!div) {
+    if (div < CLK_CPUFRAC_MIN || div > CLK_CPUFRAC_MAX) {
         return;
     }
     bool bypass;
@@ -127,7 +196,8 @@ void volatile portCLKCtrlInit(void) {
     //BF_SETV(POWER_VDDACTRL, TRG, 18); // Set voltage = 1.95 V  val = (TAG_v - 1.5v)/0.025v
 
 
-    PLLEnable(true);
+    /* OP-021: a lock timeout keeps the previous clock source; boot continues. */
+    (void)PLLEnable(true);
     
     BF_CLR(CLKCTRL_FRAC, CLKGATECPU);
     

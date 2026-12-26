@@ -50,6 +50,8 @@ extern uint32_t g_mtd_read_cnt;
 extern uint32_t g_mtd_erase_cnt;
 extern uint32_t g_mtd_ecc_cnt;
 extern uint32_t g_mtd_ecc_fatal_cnt;
+extern uint32_t g_mtd_timeout_cnt; /* OP-002 M3 */
+extern volatile uint32_t g_gpmi_spin_timeout_cnt; /* OP-009j(R5b) */
 
 uint32_t CurMount = 0;
 uint32_t g_FTL_status = 10;
@@ -64,6 +66,50 @@ uint32_t HCLK_Freq;
 
 extern uint32_t g_page_vram_fault_cnt;
 extern uint32_t g_page_vrom_fault_cnt;
+extern uint32_t g_pagefault_enter_cnt;
+extern uint32_t g_pagefault_panic_cnt;
+extern volatile uint32_t g_pagefault_drop_cnt;
+extern volatile uint32_t g_llapi_drop_cnt;
+extern volatile uint32_t g_llapi_queue_max;
+extern uint32_t g_mtd_timeout_cnt;
+extern volatile uint32_t g_gpmi_spin_timeout_cnt; /* OP-009j(R5b) */
+extern volatile uint32_t g_disp_drop_cnt;
+extern volatile uint32_t g_disp_wait_to_cnt;
+extern volatile uint32_t g_disp_max_pending;
+extern volatile uint32_t g_disp_abandon_cnt;
+/* OP-009e: key event counters (C1) */
+extern volatile uint32_t g_key_evt_cnt;
+extern volatile uint32_t g_key_capt_cnt;
+extern volatile uint32_t g_key_q_ovf;
+/* OP-032: display flush traffic + panel wait timeouts. */
+extern volatile uint32_t g_flush_swi_cnt;
+extern volatile uint32_t g_flush_bytes;
+extern volatile uint32_t g_flush_rect_max;
+extern volatile uint32_t g_lcd_wait_to_cnt;
+
+#if OP034_ENABLE
+/* OP-034: tick-loss compensation observability. */
+extern volatile uint32_t g_tick_pending_cnt;
+extern volatile uint32_t g_tick_replay_cnt;
+extern volatile uint32_t g_tick_lost_cnt;
+#endif
+
+#if OP039_ENABLE
+extern volatile uint32_t g_tick_gen_cnt;
+extern volatile uint32_t g_tick_skip_cnt;
+extern volatile uint32_t g_llirq_max_depth;
+extern volatile uint32_t g_llirq_reset_drop;
+extern volatile uint32_t g_llirq_overflow_cnt;
+extern volatile uint32_t g_heap_free_min;
+extern volatile uint32_t g_zram_oom_cnt;
+extern volatile uint32_t g_zram_oom_panic_cnt;
+extern volatile uint32_t g_swap_out_cnt;
+extern volatile uint32_t g_swap_in_cnt;
+extern volatile uint32_t g_zram_raw_cnt;
+extern volatile uint32_t g_zram_realloc_fail_cnt;
+extern volatile uint32_t g_zram_peak_used;
+extern uint32_t g_mem_cr_samples;
+#endif
 
 uint32_t g_core_temp, g_batt_volt;
 uint32_t g_core_cur_freq_mhz = 1;
@@ -102,21 +148,69 @@ void printTaskList() {
     printf("Flash IO_Erases:%lu\n", g_mtd_erase_cnt);
     printf("Flash ECC Count:%lu\n", g_mtd_ecc_cnt);
     printf("Flash ECC FATAL:%lu\n", g_mtd_ecc_fatal_cnt);
+    printf("Flash IO_Timeouts:%lu\n", g_mtd_timeout_cnt);
+    printf("SWI Queue MaxDepth:%lu\n", g_llapi_queue_max);
+    printf("SWI Queue Drops:%lu\n", g_llapi_drop_cnt);
+    printf("PageFault Entries:%lu\n", g_pagefault_enter_cnt);
+    printf("PageFault Panics:%lu\n", g_pagefault_panic_cnt);
+    printf("PageFault Drops:%lu\n", g_pagefault_drop_cnt);
     printf("Batt Charge:%d\n", HW_POWER_STS.B.CHRGSTS);
     printf("PWD_BATTCHRG:%d\n", HW_POWER_CHARGE.B.PWD_BATTCHRG);
     printf("RTC:%ld\n", rtc_get_seconds());
 
-    for (int i = 0; i < 16; i++) {
-        mem_cr += g_mem_comp_rate[i];
+    /* OP-010: 只对有效样本求均值；旧的"恒除 16 累加"会随历史漂移且初期被未初始化样本拉低。 */
+    {
+        uint32_t n = g_mem_cr_samples < 16 ? g_mem_cr_samples : 16;
+        uint32_t sum = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            sum += g_mem_comp_rate[i];
+        }
+        mem_cr = n ? (float)sum / (100.0f * (float)n) : 0.0f;
     }
-    mem_cr /= 16.0f;
-    mem_cr /= 100.0f;
     printf("Memory Compression Rate:%d.%02d\n", (int)mem_cr, (int)(mem_cr * 100.0f));
     printf("=============================================\r\n\n");
 
     // #include "cdmp.h"
     // cdmp_dump_layout();
 }
+
+#if OP039_STACK_WM
+/* OP-039: loader task stack high-water marks (words). configUSE_TRACE_FACILITY
+ * is 0 here, so vTaskList() is unavailable; uxTaskGetStackHighWaterMark() with
+ * xTaskGetHandle() gives the same minimum-free figure per named task. */
+static const char *const op039_task_names[] = {
+    "Status Print", "MTD Svc", "FTL Svc", "Display Svc", "USB Log",
+    "TinyUSB", "VM Svc", "Keys Svc", "LLAPI Svc", "LLIRQ Svc",
+    "System", "Battery Mon", "Main Thread", "Tmr Svc", "IDLE"
+};
+
+void printStackStats() {
+    UBaseType_t min_free = (UBaseType_t)-1;
+    const char *min_name = "?";
+    unsigned i;
+    for (i = 0; i < sizeof(op039_task_names) / sizeof(op039_task_names[0]); i++) {
+        TaskHandle_t h = xTaskGetHandle(op039_task_names[i]);
+        if (h == NULL) {
+            continue;
+        }
+        UBaseType_t free_words = uxTaskGetStackHighWaterMark(h);
+        if (OP039_VERBOSE_TASKS) {
+            printf("Stk %-12s Free:%lu Size:%lu\n", op039_task_names[i],
+                   (unsigned long)free_words, (unsigned long)configMINIMAL_STACK_SIZE);
+        }
+        if (free_words < min_free) {
+            min_free = free_words;
+            min_name = op039_task_names[i];
+        }
+    }
+    if (min_free == (UBaseType_t)-1) {
+        printf("Stk Stats: none\n");
+        return;
+    }
+    printf("Stk Stats: Min:%s Free:%lu Size:%lu\n", min_name,
+           (unsigned long)min_free, (unsigned long)configMINIMAL_STACK_SIZE);
+}
+#endif
 
 void vTask1(void *pvParameters) {
     // printf("Start vTask1\n");
@@ -213,7 +307,9 @@ void System(void *par) {
     for (int i = 120; i <= 150; ++i)
         DisplayFillBox(i - 2, 84, i, 92, 72);
 
-    if (((*bootAddr != 0xEF5AE0EF) && (*(bootAddr + 1) != 0xFECDAFDE)) || (isInterrupted = portIsKeyDown(KEY_F3))) {
+    /* OP-027: reject the image when *either* magic word is corrupted.  The previous
+       '&&' accepted a half-corrupted header and booted into a damaged system image. */
+    if (((*bootAddr != 0xEF5AE0EF) || (*(bootAddr + 1) != 0xFECDAFDE)) || (isInterrupted = portIsKeyDown(KEY_F3))) {
         slowDownEnable(false);
         // DisplayClean();
         // DisplayPutStr(0, 16 * 0, "========[Exist OS Loader]======", 0, 255, 16);
@@ -315,7 +411,7 @@ void VMResume() {
     }
 }
 
-void VM_Unconscious(TaskHandle_t task, char *res, uint32_t address) {
+void VM_Unconscious(TaskHandle_t task, const char *res, uint32_t address) {
     char buf[32];
 
     // if ((task == pSysTask) && g_sysfault_auto_reboot)
@@ -334,7 +430,20 @@ void VM_Unconscious(TaskHandle_t task, char *res, uint32_t address) {
         DisplayFillBox(8, 24, 248, 120, 208);
 
         if (res != NULL) {
-            DisplayPutStr(240 - 8 * strlen(res), 5, strcat(res, " "), 208, 0, 16);
+            /* OP-004: never write into the caller's (literal) string; compose in a local buffer. */
+            char msg[24];
+            size_t n = strlen(res);
+            if (n > sizeof(msg) - 2) {
+                n = sizeof(msg) - 2;
+            }
+            memcpy(msg, res, n);
+            msg[n] = ' ';
+            msg[n + 1] = 0;
+            int32_t x = 240 - 8 * (int32_t)(n + 1);
+            if (x < 0) {
+                x = 0;
+            }
+            DisplayPutStr((uint32_t)x, 5, msg, 208, 0, 16);
         }
 
         DisplayPutStr(24, 16 * 2 - 8, "[ON+F5] > Maintenance Menu", 96, 208, 16);
@@ -383,14 +492,27 @@ unsigned char blockChksum(char *block, unsigned int blockSize) {
     return sum;
 }
 
-#define CDC_BINMODE_BUFSIZE 32768
 bool transBinMode = false;
-char *binBuf = NULL;
+// OP-007: 32 KiB DAT staging area, private .bss (was an alias of VMMGR_GetCacheAddress())
+static uint8_t binBufStorage[CDC_BINMODE_BUFSIZE] __attribute__((aligned(4)));
+char *binBuf = (char *)binBufStorage;
 uint32_t cdcBlockCnt;
-void MscSetCmd(char *cmd);
+void MscSetCmd(const char *cmd);
 void mkSTMPNandStructure(uint32_t OLStartBlock, uint32_t OLPages);
+/* OP-014 follow-up (awardat 5f1654c5/59e95002): PING suspends loader tasks
+   and the VM; a later DTR=false (host closes the port) must resume them and
+   restore the power tier that was active before PING. Only a real PING
+   session arms the restore path. */
+static int saved_slowdown_mode = 1;
+static bool cdc_ping_saved = false;
+extern int g_slowdown_enable;
+
 void parseCDCCommand(char *cmd) {
     if (strcmp(cmd, "PING") == 0) {
+        if (!cdc_ping_saved) {
+            saved_slowdown_mode = g_slowdown_enable;
+            cdc_ping_saved = true;
+        }
         slowDownEnable(false);
 
         vTaskSuspend(pMainThread);
@@ -409,9 +531,6 @@ void parseCDCCommand(char *cmd) {
 
     if (strcmp(cmd, "RESETDBUF") == 0) {
 
-        if (binBuf == NULL) {
-            binBuf = (char *)VMMGR_GetCacheAddress();
-        }
         printf("REC DATA BUF.\n");
         memset(binBuf, 0xFF, CDC_BINMODE_BUFSIZE);
         MscSetCmd("READY\n");
@@ -421,9 +540,6 @@ void parseCDCCommand(char *cmd) {
 
     if (strcmp(cmd, "BUFCHK") == 0) {
         uint8_t chk;
-        if (binBuf == NULL) {
-            binBuf = (char *)VMMGR_GetCacheAddress();
-        }
         char res[16];
 
         chk = blockChksum(binBuf, CDC_BINMODE_BUFSIZE);
@@ -435,9 +551,16 @@ void parseCDCCommand(char *cmd) {
     }
 
     if (memcmp(cmd, "ERASEB", 6) == 0) {
-        uint32_t erase_blk = 30;
-        sscanf(cmd, "ERASEB:%ld", &erase_blk);
-        printf("ERASEB:%ld\n", erase_blk);
+        uint32_t erase_blk;
+        if (sscanf(cmd, "ERASEB:%lu", &erase_blk) != 1) {
+            MscSetCmd("ERR:INV\n");
+            return;
+        }
+        if (erase_blk >= MTD_getDeviceInfo()->Blocks) {
+            MscSetCmd("ERR:BLK\n");
+            return;
+        }
+        printf("ERASEB:%lu\n", (unsigned long)erase_blk);
 
         MTD_ErasePhyBlock(erase_blk);
 
@@ -447,11 +570,22 @@ void parseCDCCommand(char *cmd) {
     }
 
     if (memcmp(cmd, "PROGP", 5) == 0) {
-        uint32_t prog_page = 1111;
-        uint32_t wrMeta;
+        uint32_t prog_page, wrMeta;
         uint8_t mtbuff[32];
-        sscanf(cmd, "PROGP:%ld,%ld", &prog_page, &wrMeta);
-        printf("PROGP:%ld,%ld\n", prog_page, wrMeta);
+        if (sscanf(cmd, "PROGP:%lu,%lu", &prog_page, &wrMeta) != 2) {
+            MscSetCmd("ERR:INV\n");
+            return;
+        }
+        mtdInfo_t *nand_info = MTD_getDeviceInfo();
+        {
+            uint32_t total_pages = nand_info->Blocks * nand_info->PagesPerBlock;
+            if ((CDC_BINMODE_BUFSIZE / 2048) > total_pages ||
+                prog_page > total_pages - (CDC_BINMODE_BUFSIZE / 2048)) {
+                MscSetCmd("ERR:PG\n");
+                return;
+            }
+        }
+        printf("PROGP:%lu,%lu\n", (unsigned long)prog_page, (unsigned long)wrMeta);
 
         if (wrMeta) {
             // mtbuff = pvPortMalloc(19);
@@ -463,6 +597,8 @@ void parseCDCCommand(char *cmd) {
             mtbuff[5] = 0x50; // P
         }
 
+        // OP-007: NAND programming hands this buffer to APBH DMA, clean dirty cache lines first
+        mmu_clean_dcache((uint32_t)binBuf, CDC_BINMODE_BUFSIZE);
         for (int i = 0; i < CDC_BINMODE_BUFSIZE / 2048; i++) {
             if (wrMeta) {
                 MTD_WritePhyPageWithMeta(prog_page + i, 6, (uint8_t *)&binBuf[i * 2048], mtbuff);
@@ -481,8 +617,17 @@ void parseCDCCommand(char *cmd) {
 
     if (memcmp(cmd, "MKNCB", 5) == 0) {
         uint32_t stblock, pages;
-        sscanf(cmd, "MKNCB:%ld,%ld", &stblock, &pages);
-        printf("MKNCB:%ld,%ld\n", stblock, pages);
+        if (sscanf(cmd, "MKNCB:%lu,%lu", &stblock, &pages) != 2) {
+            MscSetCmd("ERR:INV\n");
+            return;
+        }
+        mtdInfo_t *nand_info = MTD_getDeviceInfo();
+        if (stblock >= nand_info->Blocks ||
+            pages > nand_info->Blocks * nand_info->PagesPerBlock) {
+            MscSetCmd("ERR:BLK\n");
+            return;
+        }
+        printf("MKNCB:%lu,%lu\n", (unsigned long)stblock, (unsigned long)pages);
         mkSTMPNandStructure(stblock, pages);
         MscSetCmd("MKOK\n");
 
@@ -524,6 +669,18 @@ void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts) {
         // tud_cdc_write_str("\r\nTinyUSB CDC MSC device example\r\n");
         printf("CDC RESET\n");
         // tud_cdc_write_flush();
+    } else if (cdc_ping_saved) {
+        cdc_ping_saved = false;
+        vTaskResume(pBattmon);
+        vTaskResume(pStatusPrintTask);
+        vTaskResume(pKevSvcTask);
+        vTaskResume(pDispTask);
+        vTaskResume(pMainThread);
+        vTaskResume(pUSBLOGTask);
+        if (g_vm_status == VM_STATUS_SUSPEND)
+            VMResume();
+        slowDownEnable(saved_slowdown_mode);
+        printf("CDC session closed, tasks resumed\n");
     }
     tud_cdc_get_line_coding(&c);
 
@@ -575,8 +732,8 @@ void tud_cdc_rx_cb(uint8_t itf) {
 
     if (g_CDC_TransTo == CDC_PATH_LOADER) {
         nRead = tud_cdc_available();
-        if (nRead < sizeof(cdc_path_loader_buffer)) {
-            tud_cdc_read(cdc_path_loader_buffer, sizeof(cdc_path_loader_buffer));
+        if (nRead > 0 && nRead < (int32_t)sizeof(cdc_path_loader_buffer)) {
+            tud_cdc_read(cdc_path_loader_buffer, nRead);
             cdc_path_loader_buffer[nRead] = 0;
             printf("cmd:%s\n", cdc_path_loader_buffer);
 
@@ -758,14 +915,21 @@ void __attribute__((target("thumb"))) vMainThread_thumb_entry(void *pvParameters
             }
 
             for (int y = 0; y < 128; y += 2) {
-                bool fin;
-                DisplayReadArea(0, y, 255, y + 2, vramBuf, &fin);
-                while (!fin) {
-                    vTaskDelay(pdMS_TO_TICKS(30));
-                }
+                DisplayReadArea(0, y, 255, y + 2, vramBuf, true);
 
-                tud_cdc_write(vramBuf, 256 * 3);
-                tud_cdc_write_flush();
+                uint32_t sent = 0;
+                uint32_t idle = 0;
+                while (sent < 256 * 3) {
+                    uint32_t n = tud_cdc_write(vramBuf + sent, 256 * 3 - sent);
+                    sent += n;
+                    tud_cdc_write_flush();
+                    if (n == 0 && ++idle > 100) {
+                        break; // bounded: host not draining, drop frame instead of blocking
+                    }
+                    if (n == 0) {
+                        vTaskDelay(pdMS_TO_TICKS(2));
+                    }
+                }
                 vTaskDelay(pdMS_TO_TICKS(15));
             }
 
@@ -856,6 +1020,7 @@ void get_cpu_info() {
 }
 */
 
+
 void vBatteryMon(void *__n) {
 
     uint32_t vatt_adc = 0;
@@ -888,7 +1053,10 @@ void vBatteryMon(void *__n) {
             }
         }
 
-        if (t % 3 == 0) {
+        /* OP-024: rate-limit the battery/temperature report from 3 s to 15 s.
+           The 1 s sampling and the fuel-gauge indicator update below are
+           unchanged: charging safety does not rely on this print. */
+        if (t % 15 == 0) {
 
             g_core_temp = coreTemp;
             g_batt_volt = batt_voltage;
@@ -905,6 +1073,45 @@ void vBatteryMon(void *__n) {
             // printf("VBG: %d mV\n", (int)(portLRADCConvCh(2, 5) * 0.45));
             printf("Core Temp: %d ℃\n", coreTemp);
             printf("Power Speed:%lu\n", portGetPWRSpeed());
+#if OP039_ENABLE
+            printf("PF Stats: E:%lu P:%lu D:%lu VRAM:%lu VROM:%lu\n", g_pagefault_enter_cnt, g_pagefault_panic_cnt, g_pagefault_drop_cnt, g_page_vram_fault_cnt, g_page_vrom_fault_cnt);
+#else
+            printf("PF Stats: E:%lu P:%lu D:%lu\n", g_pagefault_enter_cnt, g_pagefault_panic_cnt, g_pagefault_drop_cnt);
+#endif
+#if OP039_ENABLE
+            printf("Queue Stats: SWI MaxDepth:%lu Drops:%lu IO_Timeouts:%lu GPMIWaitTO:%lu IRQMax:%lu IRQResetDrop:%lu TickGen:%lu TickSkip:%lu IRQFul:%lu\n", g_llapi_queue_max, g_llapi_drop_cnt, g_mtd_timeout_cnt, (unsigned long)g_gpmi_spin_timeout_cnt, g_llirq_max_depth, g_llirq_reset_drop, g_tick_gen_cnt, g_tick_skip_cnt, g_llirq_overflow_cnt);
+#if OP034_ENABLE
+            printf("Tick Stats: Pend:%lu Rep:%lu Lost:%lu\n", g_tick_pending_cnt, g_tick_replay_cnt, g_tick_lost_cnt);
+#endif
+#else
+            printf("Queue Stats: SWI MaxDepth:%lu Drops:%lu IO_Timeouts:%lu\n", g_llapi_queue_max, g_llapi_drop_cnt, g_mtd_timeout_cnt);
+#endif
+            printf("Disp Stats: Max:%lu Drops:%lu WaitTO:%lu Abandon:%lu Flush:%lu FlushKB:%lu RectMax:%lu LCDWaitTO:%lu\n", g_disp_max_pending, g_disp_drop_cnt, g_disp_wait_to_cnt, g_disp_abandon_cnt, g_flush_swi_cnt, g_flush_bytes / 1024, g_flush_rect_max, g_lcd_wait_to_cnt);
+            printf("Key Stats: Evt:%lu Capt:%lu Ovf:%lu\n", g_key_evt_cnt, g_key_capt_cnt, g_key_q_ovf);
+#if OP039_ENABLE
+            {
+                uint32_t zram_free = 0, zram_total = 0, comp_rate = 0;
+                int ci;
+                zram_info(&zram_free, &zram_total);
+                for (ci = 0; ci < 16; ci++) {
+                    comp_rate += g_mem_comp_rate[ci];
+                }
+                comp_rate /= 16;
+                printf("Mem Stats: HeapMin:%lu ZRAM:%lu/%lu Cr:%lu%% ZOOM:%lu ZOOMp:%lu SwpOut:%lu SwpIn:%lu Raw:%lu RFail:%lu Peak:%lu\n",
+                       (unsigned long)g_heap_free_min,
+                       (unsigned long)(zram_total - zram_free), (unsigned long)zram_total,
+                       (unsigned long)comp_rate,
+                       (unsigned long)g_zram_oom_cnt, (unsigned long)g_zram_oom_panic_cnt,
+                       (unsigned long)g_swap_out_cnt, (unsigned long)g_swap_in_cnt,
+                       (unsigned long)g_zram_raw_cnt, (unsigned long)g_zram_realloc_fail_cnt,
+                       (unsigned long)g_zram_peak_used);
+            }
+#endif
+#if OP039_STACK_WM
+            if (t % 30 == 0) {
+                printStackStats();
+            }
+#endif
         }
         t++;
 
@@ -939,6 +1146,9 @@ void TaskUSBLog(void *_) {
 
     vTaskDelay(pdMS_TO_TICKS(2000));
     for (;;) {
+        /* OP-024: flush events recorded by dbg_isr_log() in IRQ context.
+           This task is the only consumer, so the ring needs no lock. */
+        dbg_isr_log_drain();
 
         int ava;
         if (g_CDC_TransTo == CDC_PATH_LOADER) {
@@ -958,7 +1168,7 @@ void TaskUSBLog(void *_) {
 
                 } else if (log_j > log_i) {
                     if (SYS_LOG_BUFSIZE - log_j <= ava) {
-                        tud_cdc_write(&log_buf[log_j], SYS_LOG_BUFSIZE - log_j + 1);
+                        tud_cdc_write(&log_buf[log_j], SYS_LOG_BUFSIZE - log_j);
                         tud_cdc_write_flush();
                         log_j = 0;
                     } else {
@@ -976,7 +1186,7 @@ void TaskUSBLog(void *_) {
         vTaskDelay(pdMS_TO_TICKS(200));
     }
 }
-extern bool g_slowdown_enable;
+extern int g_slowdown_enable;
 #include "regsclkctrl.h"
 void waitIRQ(int r) {
 

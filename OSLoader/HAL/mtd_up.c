@@ -5,9 +5,15 @@
 
 #include "mtd_up.h"
 #include "nand.h"
+#include "interrupt_up.h"
+#include "regsapbh.h"
+#include "hw_irq.h"
 #include "../debug.h"
 
 static QueueHandle_t MTD_Operates_Queue;
+
+/* OP-009j(R5b): recover a stuck GPMI DMA channel before retrying an MTD op. */
+extern void GPMI_AbortStuckDMA(void);
 //static EventGroupHandle_t MTDLockEventGroup;
 //static EventGroupHandle_t MTDDriverOpaDone;
 
@@ -30,6 +36,7 @@ uint32_t g_mtd_read_cnt = 0;
 uint32_t g_mtd_erase_cnt = 0;
 uint32_t g_mtd_ecc_cnt = 0;
 uint32_t g_mtd_ecc_fatal_cnt = 0;
+uint32_t g_mtd_timeout_cnt = 0;      /* OP-002 M3: 超时/重试次数，供 printTaskList 观测 */
 
 uint32_t last_read_page = 0xFFFFFFFF;
 
@@ -72,7 +79,7 @@ void MTD_Task()
             enterSlowDown();
 
 
-            retry_cnt = 5;
+            retry_cnt = 1;          /* OP-002 M2: 最多 2 次尝试（2 x 2000 ms），失败即上报 */
             retry:
 
             MTD_INFO("MTD REC OPA\n");
@@ -151,11 +158,32 @@ void MTD_Task()
                     INFO("Cur opa.offset:%ld\n", curOpa.offset);
                     INFO("Cur opa.needToMoveData:%d\n", curOpa.needToMoveData);
                     INFO("Cur opa.buf:%p\n", curOpa.buf);
+                    g_mtd_timeout_cnt++;
                     if(retry_cnt)
                     {
+                        retry_cnt--;          /* OP-002 M1: 先递减，原 goto 后递减不可达 */
+                        /* OP-002 D2-A: drop pending GPMI completion IRQs before re-issuing.
+                           This cannot abort DMA still running in hardware; it only
+                           discards already-latched completion events of the old try. */
+                        GPMI_AbortStuckDMA(); /* OP-009j(R5b) */
+                        portEnableIRQ(HW_IRQ_GPMI, false);
+                        portEnableIRQ(HW_IRQ_GPMI_DMA, false);
+                        BF_CLR(APBH_CTRL1, CH4_CMDCMPLT_IRQ);
+                        BF_CLR(APBH_CTRL1, CH4_AHB_ERROR_IRQ);
+                        portEnableIRQ(HW_IRQ_GPMI_DMA, true);
+                        portEnableIRQ(HW_IRQ_GPMI, true);
                         goto retry;
-                        retry_cnt--;
                     }else{
+                        /* Final timeout: report failure instead of blocking forever.
+                           Same pending-IRQ cleanup as above so a stale completion
+                           cannot be attributed to the next operation too early. */
+                        GPMI_AbortStuckDMA(); /* OP-009j(R5b) */
+                        portEnableIRQ(HW_IRQ_GPMI, false);
+                        portEnableIRQ(HW_IRQ_GPMI_DMA, false);
+                        BF_CLR(APBH_CTRL1, CH4_CMDCMPLT_IRQ);
+                        BF_CLR(APBH_CTRL1, CH4_AHB_ERROR_IRQ);
+                        portEnableIRQ(HW_IRQ_GPMI_DMA, true);
+                        portEnableIRQ(HW_IRQ_GPMI, true);
                         mtd_opa_done = true;
                         ECCResult = 0x0E0E0E0E;
                     }

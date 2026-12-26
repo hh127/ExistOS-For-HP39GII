@@ -23,6 +23,8 @@
 #include <stdlib.h>
 #include <ctype.h>
 #include <stdarg.h>
+#include <limits.h>
+
 #include "misc.h"
 #include "crypto.h"
 #include "sb.h"
@@ -147,13 +149,17 @@ static void compute_sb_offsets(struct sb_file_t *sb, void *u, generic_printf_t c
 
 uint64_t sb_generate_timestamp(void)
 {
-    struct tm tm_base;
-    memset(&tm_base, 0, sizeof(tm_base));
-    /* 2000/1/1 0:00:00 */
-    tm_base.tm_mday = 1;
-    tm_base.tm_year = 100;
-    time_t t = time(NULL) - mktime(&tm_base);
-    return (uint64_t)t * 1000000L;
+    /* OP-038: seconds from 2000-01-01T00:00:00Z (UTC, no local time zone) */
+    const time_t ns_epoch = 946684800;
+    const char *sde = getenv("SOURCE_DATE_EPOCH");
+    time_t now;
+    if(sde != NULL && *sde != 0)
+        now = (time_t)strtoull(sde, NULL, 10);
+    else
+        now = time(NULL);
+    if(now < ns_epoch)
+        now = ns_epoch;
+    return (uint64_t)(now - ns_epoch) * 1000000L;
 }
 
 static uint16_t swap16(uint16_t t)
@@ -286,6 +292,7 @@ enum sb_error_t sb_write_file(struct sb_file_t *sb, const char *filename, void *
 {
     #define printf(c, ...) cprintf(u, false, c, __VA_ARGS__)
     struct crypto_key_t real_key;
+    memset(&real_key, 0, sizeof(real_key));
     real_key.method = CRYPTO_KEY;
     byte crypto_iv[16];
     byte (*cbc_macs)[16] = xmalloc(16 * g_nr_keys);
@@ -504,7 +511,10 @@ enum sb_error_t sb_write_file(struct sb_file_t *sb, const char *filename, void *
     if(cnt != 1)
         printf(GREY, "Write error: %m\n");
     free(buf);
-    fclose(fd);
+    /* OP-028: fclose flushes buffered data; a failure here means the image on
+     * disk is short even though fwrite succeeded. */
+    if(fclose(fd) != 0)
+        cnt = 0;
     if(cnt != 1)
         return SB_WRITE_ERROR;
 
@@ -763,6 +773,9 @@ struct sb_file_t *sb_read_memory(void *_buf, size_t filesize, unsigned flags, vo
     memset(sb_file, 0, sizeof(struct sb_file_t));
     struct sb_header_t *sb_header = (struct sb_header_t *)buf;
 
+    if(filesize < sizeof(struct sb_header_t))
+        fatal(SB_FORMAT_ERROR, "File too small for SB header (%zu bytes)\n", filesize);
+
     sb_file->image_size = sb_header->image_size;
     sb_file->minor_version = sb_header->minor_ver;
     sb_file->flags = sb_header->flags;
@@ -771,19 +784,22 @@ struct sb_file_t *sb_read_memory(void *_buf, size_t filesize, unsigned flags, vo
 
     if(memcmp(sb_header->signature, "STMP", 4) != 0)
         fatal(SB_FORMAT_ERROR, "Bad signature\n");
-    if(sb_header->image_size * BLOCK_SIZE > filesize)
-        fatal(SB_FORMAT_ERROR, "File too small (should be at least %d bytes)\n",
-            sb_header->image_size * BLOCK_SIZE);
+    uint64_t image_bytes = (uint64_t)sb_header->image_size * BLOCK_SIZE;
+    if(image_bytes > filesize)
+        fatal(SB_FORMAT_ERROR, "File too small (should be at least %llu bytes)\n",
+            (unsigned long long)image_bytes);
     if(sb_header->header_size * BLOCK_SIZE != sizeof(struct sb_header_t))
         fatal(SB_FORMAT_ERROR, "Bad header size\n");
     if(sb_header->sec_hdr_size * BLOCK_SIZE != sizeof(struct sb_section_header_t))
         fatal(SB_FORMAT_ERROR, "Bad section header size\n");
+    if(image_bytes < 32)
+        fatal(SB_FORMAT_ERROR, "File too small for signature\n");
 
-    if(filesize > sb_header->image_size * BLOCK_SIZE)
+    if(filesize > image_bytes)
     {
-        printf(GREY, "[Restrict file size from %lu to %d bytes]\n", filesize,
-            sb_header->image_size * BLOCK_SIZE);
-        filesize = sb_header->image_size * BLOCK_SIZE;
+        printf(GREY, "[Restrict file size from %lu to %llu bytes]\n", (unsigned long)filesize,
+            (unsigned long long)image_bytes);
+        filesize = (size_t)image_bytes;
     }
 
     printf(BLUE, "Basic info:\n");
@@ -862,6 +878,7 @@ struct sb_file_t *sb_read_memory(void *_buf, size_t filesize, unsigned flags, vo
 
     /* encryption cbc-mac */
     struct crypto_key_t real_key;
+    memset(&real_key, 0, sizeof(real_key));
     real_key.method = CRYPTO_KEY;
     bool valid_key = false; /* false until a matching key was found */
 
@@ -968,19 +985,33 @@ struct sb_file_t *sb_read_memory(void *_buf, size_t filesize, unsigned flags, vo
     /* sections */
     if(!(flags & SB_RAW_MODE))
     {
+        /* Validate the section table before publishing nr_sections: sb_free()
+         * walks file->nr_sections even on the fatal path, so a bad count must
+         * not be stored while file->sections is still NULL. */
+        if((uint64_t)sb_header->header_size * BLOCK_SIZE +
+            (uint64_t)sb_header->nr_sections * sizeof(struct sb_section_header_t) > filesize)
+            fatal(SB_FORMAT_ERROR, "Bad section table size\n");
         sb_file->nr_sections = sb_header->nr_sections;
         sb_file->sections = xmalloc(sb_file->nr_sections * sizeof(struct sb_section_t));
         memset(sb_file->sections, 0, sb_file->nr_sections * sizeof(struct sb_section_t));
         printf(BLUE, "Sections\n");
         for(int i = 0; i < sb_header->nr_sections; i++)
         {
-            uint32_t ofs = sb_header->header_size * BLOCK_SIZE + i * sizeof(struct sb_section_header_t);
+            uint64_t ofs64 = (uint64_t)sb_header->header_size * BLOCK_SIZE +
+                (uint64_t)i * sizeof(struct sb_section_header_t);
+            if(ofs64 + sizeof(struct sb_section_header_t) > filesize)
+                fatal(SB_FORMAT_ERROR, "Bad section table offset\n");
+            uint32_t ofs = (uint32_t)ofs64;
             struct sb_section_header_t *sec_hdr = (struct sb_section_header_t *)&buf[ofs];
 
             char name[5];
             sb_fill_section_name(name, sec_hdr->identifier);
-            int pos = sec_hdr->offset * BLOCK_SIZE;
-            int size = sec_hdr->size * BLOCK_SIZE;
+            uint64_t pos64 = (uint64_t)sec_hdr->offset * BLOCK_SIZE;
+            uint64_t size64 = (uint64_t)sec_hdr->size * BLOCK_SIZE;
+            if(pos64 > INT_MAX || size64 > INT_MAX || pos64 + size64 > filesize)
+                fatal(SB_FORMAT_ERROR, "Bad section range\n");
+            int pos = (int)pos64;
+            int size = (int)size64;
             int data_sec = !(sec_hdr->flags & SECTION_BOOTABLE);
             int encrypted = !(sec_hdr->flags & SECTION_CLEARTEXT) && sb_header->nr_keys > 0;
 
@@ -1040,6 +1071,8 @@ struct sb_file_t *sb_read_memory(void *_buf, size_t filesize, unsigned flags, vo
         {
             /* restart with IV */
             memcpy(iv, buf, 16);
+            if((uint64_t)offset + BLOCK_SIZE > filesize)
+                fatal(SB_FORMAT_ERROR, "Bad instruction offset\n");
             byte cmd[BLOCK_SIZE];
             if(sb_header->nr_keys > 0)
                 check_crypto(crypto_apply(buf + offset, cmd, 1, iv, &iv, false));
@@ -1077,7 +1110,10 @@ struct sb_file_t *sb_read_memory(void *_buf, size_t filesize, unsigned flags, vo
                 char name[5];
                 sb_fill_section_name(name, tag->identifier);
                 int pos = offset;
-                int size = tag->len * BLOCK_SIZE;
+                uint64_t size64 = (uint64_t)tag->len * BLOCK_SIZE;
+                if(pos < 0 || size64 > INT_MAX || (uint64_t)pos + size64 > filesize)
+                    fatal(SB_FORMAT_ERROR, "Bad section range\n");
+                int size = (int)size64;
                 int data_sec = !(tag->flags & SECTION_BOOTABLE);
                 int encrypted = !(tag->flags & SECTION_CLEARTEXT) && sb_header->nr_keys > 0;
 
@@ -1145,6 +1181,8 @@ struct sb_file_t *sb_read_memory(void *_buf, size_t filesize, unsigned flags, vo
         printf(GREY, "Cannot read content in raw mode without a valid key\n");
     }
 
+    if(filesize < 32)
+        fatal(SB_FORMAT_ERROR, "File too small for signature\n");
     /* final signature */
     printf(BLUE, "Final signature:\n");
     byte decrypted_block[32];

@@ -1,4 +1,4 @@
-#include "FTL_up.h"
+﻿#include "FTL_up.h"
 #include "../debug.h"
 #include "mtd_up.h"
 
@@ -39,23 +39,49 @@ static int _log2(int x) // log2(x)
 }
 
 uint32_t meta;
+
+// 坏块状态缓存（2026-09-22）：每块 2 bit（0=未知 1=好块 2=坏块），
+// 避免 dhara 扫描/GC 时反复读 NAND 元数据（原厂在 RAM 里维护 master BB 表，思路一致）。
+#define BB_BLOCK_MAX 1024
+static uint8_t g_bb_state[(BB_BLOCK_MAX + 3) / 4];
+
+static inline int bb_state_get(dhara_block_t b) {
+    return (b < BB_BLOCK_MAX) ? ((g_bb_state[b >> 2] >> ((b & 3) * 2)) & 3) : 0;
+}
+
+static inline void bb_state_set(dhara_block_t b, int v) {
+    if (b < BB_BLOCK_MAX) {
+        g_bb_state[b >> 2] = (g_bb_state[b >> 2] & ~(3 << ((b & 3) * 2))) | (v << ((b & 3) * 2));
+    }
+}
+
 int dhara_nand_is_bad(const struct dhara_nand *n, dhara_block_t b) {
+    int st = bb_state_get(b);
+    if (st) {
+        return st == 2; // 1=好块，2=坏块，0=未知（需读元数据）
+    }
     uint32_t ret;
     ret = MTD_ReadPhyPageMeta((DATA_START_BLOCK + b) * pMtdinfo->PagesPerBlock, 4, (uint8_t *)&meta);
-    // printf("TEST BAD\n");
     if ((ret == -1) || (meta == BAD_BLOCK)) {
-
         printf("Found BAD Block:%lu\n", DATA_START_BLOCK + b);
+        bb_state_set(b, 2);
         return 1;
     }
+    bb_state_set(b, 1);
     return 0;
 }
 
 void dhara_nand_mark_bad(const struct dhara_nand *n, dhara_block_t b) {
     meta = BAD_BLOCK;
+    bb_state_set(b, 2);
     printf("MARK BAD BLOCK\n");
     uint8_t *tempbuf = pvPortMalloc(2048);
     uint8_t *tempmeta = pvPortMalloc(19);
+    if (!tempbuf || !tempmeta) {
+        if (tempbuf) vPortFree(tempbuf);
+        if (tempmeta) vPortFree(tempmeta);
+        return;
+    }
     MTD_ReadPhyPage((DATA_START_BLOCK + b) * pMtdinfo->PagesPerBlock, 0, 2048, tempbuf);
     memset(tempmeta, 0, 19);
     *((uint32_t *)&tempmeta[0]) = BAD_BLOCK;
@@ -141,6 +167,10 @@ int dhara_nand_copy(const struct dhara_nand *n,
                           dst + (DATA_START_BLOCK *  pMtdinfo->PagesPerBlock));*/
 
     uint8_t *CopyBuffer = pvPortMalloc(2048);
+    if (!CopyBuffer) {
+        *err = DHARA_E_BAD_BLOCK;
+        return -1;
+    }
 
     *err = DHARA_E_NONE;
 
@@ -148,6 +178,7 @@ int dhara_nand_copy(const struct dhara_nand *n,
     if (ret < 0) {
         *err = DHARA_E_ECC;
         printf("COPY RD ERR\n");
+        vPortFree(CopyBuffer);
         return -1;
     }
     ret = MTD_WritePhyPage(dst + (DATA_START_BLOCK * pMtdinfo->PagesPerBlock), (uint8_t *)CopyBuffer);
@@ -165,6 +196,10 @@ int dhara_nand_copy(const struct dhara_nand *n,
 //===================================================================================
 
 static QueueHandle_t FTL_Operates_Queue;
+
+/* OP-011: bound the wait for a queued FTL operation so a stalled FTL worker
+   cannot block the LLAPI/MSC/System callers forever. */
+#define FTL_QUEUE_TIMEOUT_MS 5000
 // static EventGroupHandle_t FTLLockEventGroup;
 
 // static int32_t FTLStatusBuf[32];
@@ -185,7 +220,28 @@ bool FTL_inited() {
 char *testdat;
 
 void FTL_ClearAllSector() {
-    dhara_map_clear(&FTLmap);
+    FTL_Operates newOpa;
+    int retVal;
+    if (!FTL_inited()) {
+        return;
+    }
+
+    newOpa.opa = FTL_CLEAR_ALL;
+    newOpa.task = xTaskGetCurrentTaskHandle();
+    xTaskNotifyStateClear(NULL);
+    if (xQueueSend(FTL_Operates_Queue, &newOpa, pdMS_TO_TICKS(FTL_QUEUE_TIMEOUT_MS)) != pdTRUE) {
+        FTL_WARN("FTL CLEAR QUEUE FULL\n");
+        return;
+    }
+
+    if (xTaskNotifyWait(0, 0xFFFFFFFF, (uint32_t *)&retVal, pdMS_TO_TICKS(FTL_QUEUE_TIMEOUT_MS)) != pdTRUE) {
+        FTL_WARN("FTL CLEAR TIMEOUT\n");
+        return;
+    }
+
+    if (retVal) {
+        FTL_WARN("FTL CLEAR FAIL:%d\n", retVal);
+    }
 }
 
 int FTL_MapInit() {
@@ -301,6 +357,13 @@ void FTL_task() {
                 xTaskNotify(curOpa.task, ret, eSetValueWithOverwrite);
                 break;
 
+            case FTL_CLEAR_ALL:
+                dhara_map_clear(&FTLmap);
+                ret = 0;
+                //*curOpa.StatusBuf = ret;
+                xTaskNotify(curOpa.task, ret, eSetValueWithOverwrite);
+                break;
+
             default:
                 break;
             }
@@ -327,7 +390,8 @@ int FTL_ReadSector(uint32_t sector, uint32_t num, uint8_t *buf) {
         return -1;
     }
 
-    if (sector + num > max_ftl_pages) {
+    /* P2-7: overflow-safe range check (sector + num can wrap). */
+    if ((sector > max_ftl_pages) || (num > max_ftl_pages - sector)) {
         INFO("sector + num > max_ftl_pages, %ld, %ld, %ld\n", sector, num, max_ftl_pages);
         return -1;
     }
@@ -352,7 +416,8 @@ int FTL_WriteSector(uint32_t sector, uint32_t num, uint8_t *buf) {
         return -1;
     }
 
-    if (sector + num > max_ftl_pages) {
+    /* P2-7: overflow-safe range check (sector + num can wrap). */
+    if ((sector > max_ftl_pages) || (num > max_ftl_pages - sector)) {
         return -1;
     }
 
@@ -403,34 +468,29 @@ int FTL_TrimSector(uint32_t sector) {
 }
 
 int FTL_Sync() {
-    //FTL_Operates newOpa;
-    dhara_error_t err;
-    int ret;
-
+    FTL_Operates newOpa;
     int retVal;
     if (!FTL_inited()) {
         return -1;
     }
 
-    ret = dhara_map_sync(&FTLmap, &err);
-    if (ret) {
-        FTL_WARN("FTL SYNC FAIL:%d,%s\n", ret, dhara_strerror(err));
+    newOpa.opa = FTL_SYNC;
+    newOpa.task = xTaskGetCurrentTaskHandle();
+    xTaskNotifyStateClear(NULL);
+    if (xQueueSend(FTL_Operates_Queue, &newOpa, pdMS_TO_TICKS(FTL_QUEUE_TIMEOUT_MS)) != pdTRUE) {
+        FTL_WARN("FTL SYNC QUEUE FULL\n");
+        return -1;
+    }
+
+    if (xTaskNotifyWait(0, 0xFFFFFFFF, (uint32_t *)&retVal, pdMS_TO_TICKS(FTL_QUEUE_TIMEOUT_MS)) != pdTRUE) {
+        FTL_WARN("FTL SYNC TIMEOUT\n");
+        return -1;
+    }
+
+    if (retVal) {
+        FTL_WARN("FTL SYNC FAIL:%d\n", retVal);
     }
     INFO("Sync.\n");
-    return ret;
-
-    /*
-        newOpa.opa = FTL_SYNC;
-        newOpa.task = xTaskGetCurrentTaskHandle();
-        //newOpa.BLock = FTL_getLock();
-        //newOpa.StatusBuf = FTL_GetStatusBuf();
-        xTaskNotifyStateClear(NULL);
-        xQueueSend(FTL_Operates_Queue, &newOpa, portMAX_DELAY);
-
-
-        xTaskNotifyWait(0, 0xFFFFFFFF, (uint32_t *)&retVal, portMAX_DELAY);
-    */
-
     return retVal;
 }
 

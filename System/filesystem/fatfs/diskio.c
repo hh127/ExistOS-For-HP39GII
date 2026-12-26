@@ -54,7 +54,10 @@ DRESULT disk_read(
         return RES_OK;
     }
 
-    return RES_PARERR;
+    /* OP-035: propagate the FTL/LLAPI error instead of collapsing it into a
+     * parameter error, so FatFs reports FR_DISK_ERR and the failure is diagnosable. */
+    printf("disk_read err:%d,sector:%d,count:%d\n", result, (int)sector, (int)count);
+    return RES_ERROR;
 }
 
 /*-----------------------------------------------------------------------*/
@@ -76,7 +79,9 @@ DRESULT disk_write(
         return RES_OK;
     }
 
-    return RES_PARERR;
+    /* OP-035: propagate the FTL/LLAPI error (see disk_read). */
+    printf("disk_write err:%d,sector:%d,count:%d\n", result, (int)sector, (int)count);
+    return RES_ERROR;
 }
 
 #endif
@@ -96,7 +101,11 @@ DRESULT disk_ioctl(
 
     switch (cmd) {
     case CTRL_SYNC:
-        ll_flash_sync();
+        result = ll_flash_sync();
+        if (result != 0) {
+            printf("disk_sync err:%d\n", result);
+            return RES_ERROR;
+        }
         return RES_OK;
     case CTRL_TRIM: {
         LBA_t *lba = (LBA_t *)buff;
@@ -104,7 +113,11 @@ DRESULT disk_ioctl(
         startLBA = lba[0];
         endLBA = lba[1];
         for (; startLBA <= endLBA; startLBA++) {
-            ll_flash_page_trim(startLBA);
+            result = ll_flash_page_trim(startLBA);
+            if (result != 0) {
+                printf("disk_trim err:%d,sector:%d\n", result, (int)startLBA);
+                return RES_ERROR;
+            }
         }
         return RES_OK;
     }

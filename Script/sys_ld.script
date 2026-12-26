@@ -12,13 +12,13 @@ SECTIONS
 
 	.init.text :
 	{ 
-		*(.init)
+		KEEP(*(.init))
 
 	} >vmROM
 
 	.sysinfo.data :
 	{ 
-		*(.sysinfo.data)
+		KEEP(*(.sysinfo .sysinfo.data))
 
 	} >vmROM
 
@@ -31,7 +31,7 @@ SECTIONS
 */
 	.init.data :
 	{
-		*(.init.data)
+		KEEP(*(.init.data))
 	} >vmROM
 	
  	.fini_array    :
@@ -55,14 +55,14 @@ SECTIONS
 	. = ALIGN(4);
 	.text :	
 	{
-		*(.text)
+		*(.text .text.*)
 	} >vmROM
 
 	. = ALIGN(8);
 	.rodata : 
 	{
 		. = ALIGN(4);
-		*(.rodata) 
+		*(.rodata .rodata.*) 
 		fonts_hzk_start = .;
 		INCLUDE "../../fonts/fonts_hzk16s.ld"
 		fonts_hzk_end = .;
@@ -110,6 +110,18 @@ SECTIONS
 		. = ALIGN(16);
 		__HEAP_START = .;
 	} > vmRAM
+
+	/* OP-027: link-time contract for the paged-VM system image layout. */
+	ASSERT(ADDR(.init.text) == 0x00100000, "OP-027: sys image must start at VM_ROM_BASE")
+	ASSERT(__init_data == LOADADDR(.data), "OP-027: .data load address must equal __init_data")
+	ASSERT(__exidx_start <= __exidx_end, "OP-027: exidx range is inverted")
+	ASSERT(_ebss <= SYSTEM_STACK, "OP-027: system stack overlaps bss")
+	ASSERT(SYSTEM_STACK <= __HEAP_START, "OP-027: heap overlaps the system stack")
+	ASSERT(__HEAP_START <= 0x02036000, "OP-027: sys RAM image exceeds vmRAM (200 KiB)")
+	/* OP-026: the VM RAM window must end at VM_RAM_STATIC_END and the heap must
+	   start below the ZRAM-backed logical RAM end (include/MemLayout.h). */
+	ASSERT(ORIGIN(vmRAM) + LENGTH(vmRAM) == 0x02036000, "OP-026: vmRAM window must end at VM_RAM_STATIC_END (0x02036000)")
+	ASSERT(__HEAP_START < 0x02045000, "OP-026: heap start exceeds logical RAM end (0x02045000)")
 	
 
 }

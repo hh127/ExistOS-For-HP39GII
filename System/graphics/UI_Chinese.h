@@ -2,47 +2,47 @@
 
 #pragma once
 
-#define TEST_STRING_CN               "ÎÒÄÜÍÌÏÂ²£Á§¶ø²»ÉËÉíÌå"
+#define TEST_STRING_CN               "æˆ‘èƒ½åä¸‹ç»ç’ƒè€Œä¸ä¼¤èº«ä½“"
 
 #define MAIN_WIN_TITLE_CN            "Exist OS"
-#define MAIN_WIN_FKEY_BAR_CN         "Ó¦ÓÃ|ÖÕ¶Ë| | |ÎÄ¼ş|ÉèÖÃ|"
-#define MAIN_WIN_FKEY_BAR2_CN        "Ó¦ÓÃ|ÖÕ¶Ë|<|>|ÎÄ¼ş|ÉèÖÃ|"
-#define MAIN_WIN_FKEY_BARFILE_CN "Ó¦ÓÃ|ÖÕ¶Ë|||É¾³ı|ÉèÖÃ|"
+#define MAIN_WIN_FKEY_BAR_CN         "åº”ç”¨|ç»ˆç«¯| | |æ–‡ä»¶|è®¾ç½®|"
+#define MAIN_WIN_FKEY_BAR2_CN        "åº”ç”¨|ç»ˆç«¯|<|>|æ–‡ä»¶|è®¾ç½®|"
+#define MAIN_WIN_FKEY_BARFILE_CN "åº”ç”¨|ç»ˆç«¯|||åˆ é™¤|è®¾ç½®|"
 
-#define UI_Yes_CN "ÊÇ"
-#define UI_No_CN "·ñ"
+#define UI_Yes_CN "æ˜¯"
+#define UI_No_CN "å¦"
 
-#define UI_TEMPERRATURE_CN           "ÎÂ¶È"
-#define UI_MEMUSED_CN                "ÄÚ´æÊ¹ÓÃ"
-#define UI_BATTERY_CN                "µç³ØµçÑ¹"
-#define UI_CHARGING_CN               "³äµçÖĞ"
-#define UI_TIME_CN                   "Ê±¼ä"
+#define UI_TEMPERRATURE_CN           "æ¸©åº¦"
+#define UI_MEMUSED_CN                "å†…å­˜ä½¿ç”¨"
+#define UI_BATTERY_CN                "ç”µæ± ç”µå‹"
+#define UI_CHARGING_CN               "å……ç”µä¸­"
+#define UI_TIME_CN                   "æ—¶é—´"
 
-#define UI_Power_Save_Mode_CN        "Ê¡µçÄ£Ê½"
-#define UI_Enable_Charge_CN          "¿ªÆô³äµç"
+#define UI_Power_Save_Mode_CN        "çœç”µæ¨¡å¼"
+#define UI_Enable_Charge_CN          "å¼€å¯å……ç”µ"
 
-#define UI_FS_init1                  "ÎÄ¼şÏµÍ³Î´³õÊ¼»¯"
-#define UI_FS_init2                  "°´ÏÂ[F2]¼ü½øĞĞ¸ñÊ½»¯"
-#define UI_FS_init3                  "ÕıÔÚ½øĞĞ¸ñÊ½»¯..."
+#define UI_FS_init1                  "æ–‡ä»¶ç³»ç»Ÿæœªåˆå§‹åŒ–"
+#define UI_FS_init2                  "æŒ‰ä¸‹[F2]é”®è¿›è¡Œæ ¼å¼åŒ–"
+#define UI_FS_init3                  "æ­£åœ¨è¿›è¡Œæ ¼å¼åŒ–..."
 
-#define UI_LANGUAGE_CN               "ÓïÑÔ"
-#define UI_LANGUAGE_CHINESE_CN       "ÖĞÎÄ"
-
-
-#define UI_Hours_CN                  "Ê±"
-#define UI_Minutes_CN                "·Ö"
-#define UI_Seconds_CN                "Ãë"
+#define UI_LANGUAGE_CN               "è¯­è¨€"
+#define UI_LANGUAGE_CHINESE_CN       "ä¸­æ–‡"
 
 
-#define UI_Storage_Space_CN          "´æ´¢¿Õ¼ä"
-#define UI_ONF5Format_CN             "[ON]+[F5]´ò¿ª¸ñÊ½»¯²Ëµ¥"
+#define UI_Hours_CN                  "æ—¶"
+#define UI_Minutes_CN                "åˆ†"
+#define UI_Seconds_CN                "ç§’"
+
+
+#define UI_Storage_Space_CN          "å­˜å‚¨ç©ºé—´"
+#define UI_ONF5Format_CN             "[ON]+[F5]æ‰“å¼€æ ¼å¼åŒ–èœå•"
 
 
 
-#define UI_Allocate_Mem_CN          "ÒÑ·ÖÅäÏµÍ³ÄÚ´æ"
-#define UI_PhyMem_CN                "ÒÑ·ÖÅäÑ¹ËõÄÚ´æ"
-#define UI_Compression_rate_CN      "Ñ¹ËõÂÊ"
+#define UI_Allocate_Mem_CN          "å·²åˆ†é…ç³»ç»Ÿå†…å­˜"
+#define UI_PhyMem_CN                "å·²åˆ†é…å‹ç¼©å†…å­˜"
+#define UI_Compression_rate_CN      "å‹ç¼©ç‡"
 
-#define UI_SRAM_Heap_Pre_Allocated_CN "SRAM¶ÑÔ¤·ÖÅäÄÚ´æ"
-#define UI_Swap_Heap_Pre_Allocated_CN "½»»»¶ÑÔ¤·ÖÅäÄÚ´æ"
-#define UI_Enable_Mem_Swap_CN "ÆôÓÃĞéÄâÄÚ´æ"
+#define UI_SRAM_Heap_Pre_Allocated_CN "SRAMå †é¢„åˆ†é…å†…å­˜"
+#define UI_Swap_Heap_Pre_Allocated_CN "äº¤æ¢å †é¢„åˆ†é…å†…å­˜"
+#define UI_Enable_Mem_Swap_CN "å¯ç”¨è™šæ‹Ÿå†…å­˜"

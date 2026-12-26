@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.16)
 project(ExistOS-OSLoader VERSION 0.1.0.1)
 
 
-add_link_options(-T ${CMAKE_SOURCE_DIR}/Script/ldr_ld.script -Wl,--gc-sections)
+add_link_options(-T ${CMAKE_SOURCE_DIR}/Script/ldr_ld.script -Wl,--gc-sections -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/rom.map)
 
 SET(CMAKE_EXE_LINKER_FLAGS "-static")
 set(CMAKE_BUILD_TYPE "MinSizeRel") 
@@ -145,6 +145,16 @@ else(EXISTS ${CMAKE_SOURCE_DIR}/tools/sbtools/elftosb)
 message(FATAL_ERROR "Please build tools/sbtools first")
 endif(EXISTS ${CMAKE_SOURCE_DIR}/tools/sbtools/elftosb)
 endif()
+
+# OP-028: fail the build when the SB image is missing or malformed instead of
+# silently producing a bootable-looking but unusable artifact.
+add_custom_target(verify_osloader_sb ALL
+    COMMAND ${CMAKE_COMMAND} -DSB_FILE=${CMAKE_CURRENT_BINARY_DIR}/OSLoader.sb
+            -P ${CMAKE_SOURCE_DIR}/Script/verify_sb.cmake
+    DEPENDS OSLoader.sb
+    COMMENT "Verify OSLoader.sb (signature/image_size/sections)"
+    VERBATIM
+    )
 
 add_custom_target(
     edb_flash_loader 

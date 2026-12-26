@@ -15,6 +15,10 @@
 
 uint32_t Timer_Count = 0;
 
+/* OP-024: keyboard IRQs used to printf() here, i.e. a nested SWI/VM round trip
+ * out of the IRQ handler.  Count it instead; PrintTask prints the counter. */
+volatile uint32_t g_key_irq_cnt = 0;
+
 extern uint32_t g_key;
 extern uint32_t g_ket_press;
 
@@ -50,14 +54,20 @@ volatile void IRQ_ISR(uint32_t IRQNum, uint32_t par1, uint32_t par2, uint32_t pa
         }
         break;
     case LL_IRQ_KEYBOARD:
-        printf("Key:%d, %d\n", par1, par2);
+        g_key_irq_cnt++;
         g_key = par1;
         g_ket_press = par2;
         break;
 
+    case LL_IRQ_SERIAL:
+        /* OP-042: the host never raises a serial IRQ; drop it explicitly instead
+           of silently falling through to default. */
+        break;
+
     case LL_IRQ_MMU:
-        VROMIRQLoad(par1);
+        (void)VROMIRQLoad(par1);
         //printf("MMU Fault:%08x\n", par1);
+        break;
 
     default:
         break;
@@ -101,6 +111,8 @@ volatile void SWI_ISR() {
         vTaskDelete(NULL);
         break;
     case SYS_APP_SLEEP_MS:
+        /* OP-042: blocking inside the SVC handler is invalid; the guest uses the
+           tick path for delays, so keep this SWI as an explicit no-op. */
         //vTaskDelay(pdMS_TO_TICKS(swi_saved_context[1 + 0]));
         break;
 

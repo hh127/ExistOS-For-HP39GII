@@ -214,6 +214,19 @@ bool portIsKeyDown(Keys_t key)
 
 void portKeyScan() 
 {
+    /* OP-017: sample the ON key before the key matrix. ChangedKey is a
+     * single slot: when the ON key and a matrix key change in the same
+     * scan, the matrix change is dropped and retried on the next scan
+     * (key_matrix_last is only synced by portGetChangedKey). capt_ON_Key()
+     * can only enter its combo state after it has seen the ON press, so
+     * the ON change must claim the slot first. */
+    key_matrix[0][10] = ((BF_RD(PINCTRL_DIN0, DIN) >> 14) & 1);
+
+    if(key_matrix_last[0][10] != key_matrix[0][10])
+    {
+        if(ChangedKey == 255)
+            ChangedKey = (10 << 3) + 0;
+    }
 
     for (int y = 0; y < 10; y++) {
         set_row_line(y);
@@ -225,14 +238,6 @@ void portKeyScan()
                     ChangedKey = (y << 3) + x;
             }
         }
-    }
-
-    key_matrix[0][10] = ((BF_RD(PINCTRL_DIN0, DIN) >> 14) & 1);
-
-    if(key_matrix_last[0][10] != key_matrix[0][10])
-    {
-        if(ChangedKey == 255)
-            ChangedKey = (10 << 3) + 0;
     }
 
 };
