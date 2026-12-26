@@ -678,13 +678,17 @@ int Bfile_CreateFile(unsigned short *pFile, int size) {
         vPortFree(handle);
         return -1;
     }
-    fr = f_expand(handle, size, 1);
-    if(fr != FR_OK)
+    /* awardat 520d684: FatFs f_expand(size=0) returns FR_DENIED; an empty file needs no expand. */
+    if (size > 0)
     {
-        printf("Create 2:[%s]:err:%d,%d\n",c_path,fr,size);
-        f_close(handle);
-        vPortFree(handle);
-        return -1;
+        fr = f_expand(handle, size, 1);
+        if(fr != FR_OK)
+        {
+            printf("Create 2:[%s]:err:%d,%d\n",c_path,fr,size);
+            f_close(handle);
+            vPortFree(handle);
+            return -1;
+        }
     }
 
     /* OP-035: f_close() already flushes internally (ff.c f_close calls f_sync), so the
