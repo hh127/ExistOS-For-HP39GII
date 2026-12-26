@@ -36,7 +36,11 @@
 
 - `SOURCE_DATE_EPOCH=1700000000` + `cmake --build build --clean-first --parallel 8`：**0 error / 9 warning**（同基线）。
 - 产物：`ExistOS.sys` **4,658,640 B**，sha256 `670b05ef61c0430965a4b692c36d533ef94bf88a8d29b89e7ddaae5011bbe434`（大小与旧版相同，字节变化）；`rom.bin` 98,972 B / `79f3c2cd…`（不变）；`OSLoader.sb` 99,200 B；`sys.elf` text 4,654,099 / data 4,532 / bss 28,896 / dec 4,687,527；`rom.elf` 不变。
-- 主树门禁：见 `out/final-delivery/op009d-main-emu02.log`、`op009d-main-emu03.log`（若文件名不同以实际最终 run 为准）——EMU-02 PASS；EMU-03 `desktop2` 3/3 0.0000。
+- 主树门禁（clean tree @ `a6dc518`，`git_dirty=false`）：
+  - EMU-02 `op009d-main-emu02` **PASS**：90 s、143 行、Booting 2 / SystemBooting 1 / STATUS 1 / VMEnable 1；五项负向标记全 0、`no_access_invalid=true`。
+  - EMU-03 `op009d-main-emu03` **PASS**：285 s、570 行、3 shots；golden `desktop2` t=200/230/260 全部 0.0000（changed 0/116,289）；负向标记全 0。
+  - C4-b `op009d-main-c4b` **PASS**：250 s、548 行、actions 9（f2@142、enter@170/182、shift@200、esc@201、home@205/208/211/214）、t=165/228/242 对 `shot-200.png` 全部 0.0000；负向标记全 0。
+  - 日志：`out/final-delivery/op009d-main-emu02.log`、`op009d-main-emu03.log`、`op009d-main-c4b.log`；结果：`out/emu02/runs/op009d-main-emu02/result.json`、`out/emu03/runs/op009d-main-emu03/result.json`、`out/emu03/runs/op009d-main-c4b/result.json`。
 - 结论：修复只影响 `System` 显示重绘逻辑（不改 loader、不新增 RAM、无任务栈大对象）。
 
 ## 5. 收尾检查
