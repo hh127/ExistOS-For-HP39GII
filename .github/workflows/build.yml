@@ -73,7 +73,10 @@ jobs:
       if: steps.mpy-cache.outputs.cache-hit != 'true'
       run: |
         cd Libs/src/micropython-master/ports/eoslib
-        make
+        # GCC 15 (ubuntu-26.04) warns about NUL-truncated register-name arrays
+        # in the vendored mpy-cross, which builds with -Werror. The warning is
+        # benign for this fixed-size table; keep it visible but not fatal.
+        make CFLAGS_EXTRA="-Wno-error=unterminated-string-initialization"
         cd ../../../../..
     - uses: actions/cache@v3
       id: khicas-cache
