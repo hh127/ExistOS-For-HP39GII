@@ -499,8 +499,20 @@ char *binBuf = (char *)binBufStorage;
 uint32_t cdcBlockCnt;
 void MscSetCmd(const char *cmd);
 void mkSTMPNandStructure(uint32_t OLStartBlock, uint32_t OLPages);
+/* OP-014 follow-up (awardat 5f1654c5/59e95002): PING suspends loader tasks
+   and the VM; a later DTR=false (host closes the port) must resume them and
+   restore the power tier that was active before PING. Only a real PING
+   session arms the restore path. */
+static int saved_slowdown_mode = 1;
+static bool cdc_ping_saved = false;
+extern int g_slowdown_enable;
+
 void parseCDCCommand(char *cmd) {
     if (strcmp(cmd, "PING") == 0) {
+        if (!cdc_ping_saved) {
+            saved_slowdown_mode = g_slowdown_enable;
+            cdc_ping_saved = true;
+        }
         slowDownEnable(false);
 
         vTaskSuspend(pMainThread);
@@ -657,6 +669,18 @@ void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts) {
         // tud_cdc_write_str("\r\nTinyUSB CDC MSC device example\r\n");
         printf("CDC RESET\n");
         // tud_cdc_write_flush();
+    } else if (cdc_ping_saved) {
+        cdc_ping_saved = false;
+        vTaskResume(pBattmon);
+        vTaskResume(pStatusPrintTask);
+        vTaskResume(pKevSvcTask);
+        vTaskResume(pDispTask);
+        vTaskResume(pMainThread);
+        vTaskResume(pUSBLOGTask);
+        if (g_vm_status == VM_STATUS_SUSPEND)
+            VMResume();
+        slowDownEnable(saved_slowdown_mode);
+        printf("CDC session closed, tasks resumed\n");
     }
     tud_cdc_get_line_coding(&c);
 
@@ -1162,7 +1186,7 @@ void TaskUSBLog(void *_) {
         vTaskDelay(pdMS_TO_TICKS(200));
     }
 }
-extern bool g_slowdown_enable;
+extern int g_slowdown_enable;
 #include "regsclkctrl.h"
 void waitIRQ(int r) {
 
